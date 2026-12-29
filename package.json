@@ -1,0 +1,21 @@
+{
+  "name": "matrixhub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Web UI linkage connecting local PC Stability Matrix (ComfyUI & WebUI Forge/A1111) to an easy-to-watch web interface for PC and mobile phones",
+  "workspaces": [
+    "shared",
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n SERVER,WEB -c cyan,magenta \"npm run dev -w server\" \"npm run dev -w web\"",
+    "build": "npm run build -w shared && npm run build -w server && npm run build -w web",
+    "start": "npm run start -w server",
+    "test": "npm run test -w server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  }
+}

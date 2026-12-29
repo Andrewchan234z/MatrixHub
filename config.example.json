@@ -1,0 +1,24 @@
+{
+  "port": 3188,
+  "host": "0.0.0.0",
+  "stabilityMatrixDataDir": "",
+  "activeBackend": "auto",
+  "backends": {
+    "comfyui": {
+      "url": "http://127.0.0.1:8188",
+      "enabled": true
+    },
+    "forge": {
+      "url": "http://127.0.0.1:7860",
+      "enabled": true
+    }
+  },
+  "auth": {
+    "requirePairingOnLan": true,
+    "trustLocalhost": true
+  },
+  "remote": {
+    "publicBaseUrl": ""
+  },
+  "defaultLanguage": "en"
+}
