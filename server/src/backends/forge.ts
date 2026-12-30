@@ -26,6 +26,7 @@ function normalizeForgeSampler(sampler: string): string {
 function buildForgePrompt(params: StudioParams): string {
   let prompt = params.prompt.trim();
   for (const lora of params.loras) {
+    if (lora.enabled === false) continue;
     const cleanName = lora.displayName || lora.name.replace(/\.(safetensors|ckpt|pt)$/i, '');
     const baseFile = lora.name.split('/').pop()?.replace(/\.(safetensors|ckpt|pt)$/i, '') || cleanName;
     if (!prompt.toLowerCase().includes(`<lora:${baseFile.toLowerCase()}:`)) {

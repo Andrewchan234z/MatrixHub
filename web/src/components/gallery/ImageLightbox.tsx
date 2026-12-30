@@ -6,6 +6,10 @@ import {
   Download,
   Eye,
   Image as ImageIcon,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
   Sparkles,
   Star,
   Trash2,
@@ -55,8 +59,11 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
 
   const [zoomed, setZoomed] = useState(false);
   const [revealed, setRevealed] = useState(false);
+  const [cleanView, setCleanView] = useState(false);
+  const [slideshow, setSlideshow] = useState(false);
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
+  const lastTapRef = useRef<number>(0);
 
   useEffect(() => {
     setZoomed(false);
@@ -64,15 +71,38 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
   }, [item?.id]);
 
   useEffect(() => {
+    if (!item) {
+      setCleanView(false);
+      setSlideshow(false);
+    }
+  }, [item]);
+
+  // Auto Slideshow interval (4 seconds per image; auto-stops at end)
+  useEffect(() => {
+    if (!slideshow || !item) return;
+    if (!hasNext || !onNext) {
+      setSlideshow(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      onNext();
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [slideshow, item, hasNext, onNext]);
+
+  useEffect(() => {
     if (!item) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-      else if (e.key === 'ArrowLeft' && hasPrev && onPrev) onPrev();
+      if (e.key === 'Escape') {
+        if (cleanView) setCleanView(false);
+        else onClose();
+      } else if (e.key === 'ArrowLeft' && hasPrev && onPrev) onPrev();
       else if (e.key === 'ArrowRight' && hasNext && onNext) onNext();
+      else if (e.key.toLowerCase() === 'f') setCleanView((c) => !c);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [item, hasPrev, hasNext, onPrev, onNext, onClose]);
+  }, [item, hasPrev, hasNext, onPrev, onNext, onClose, cleanView]);
 
   if (!item) return null;
 
@@ -83,7 +113,7 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
   const handleCopyPrompt = async () => {
     if (!meta?.prompt) return;
     await navigator.clipboard.writeText(meta.prompt);
-    showToast('Prompt copied');
+    showToast(t.copied);
   };
 
   const handleSendImg2Img = async () => {
@@ -99,7 +129,27 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
       };
       reader.readAsDataURL(blob);
     } catch {
-      showToast('Unable to load image into Img2Img');
+      showToast(lang === 'zh-TW' ? '無法載入圖片至圖生圖' : 'Unable to load image into Img2Img');
+    }
+  };
+
+  const handleImageTap = () => {
+    if (shouldBlur) {
+      setRevealed(true);
+      return;
+    }
+    const now = Date.now();
+    if (now - lastTapRef.current < 260) {
+      // Double-tap toggles 2x zoom
+      setZoomed((z) => !z);
+      lastTapRef.current = 0;
+    } else {
+      lastTapRef.current = now;
+      if (zoomed) {
+        setZoomed(false);
+      } else {
+        setCleanView((c) => !c);
+      }
     }
   };
 
@@ -116,12 +166,110 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
     touchStartX.current = null;
     touchStartY.current = null;
 
-    // Horizontal swipe threshold (> 52px and clearly horizontal)
     if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.4 && !zoomed) {
       if (dx > 0 && hasPrev && onPrev) onPrev();
       else if (dx < 0 && hasNext && onNext) onNext();
     }
   };
+
+  // ---- PURE FULLSCREEN CLEAN VIEW (Easy Watch Mode) ----
+  if (cleanView) {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex flex-col bg-black"
+        onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
+      >
+        {/* Minimal Floating Top Controls */}
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-10 flex items-center justify-between p-3">
+          <div className="pointer-events-auto flex items-center gap-2">
+            {positionLabel && (
+              <span className="rounded-full bg-black/60 px-2.5 py-1 font-mono text-[11px] text-white/90 backdrop-blur-md tabular-nums">
+                {positionLabel}
+              </span>
+            )}
+            {(hasNext || slideshow) && (
+              <button
+                onClick={() => setSlideshow((s) => !s)}
+                className={`flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium backdrop-blur-md transition ${
+                  slideshow ? 'bg-th-accent text-white' : 'bg-black/60 text-white/90 hover:bg-black/80'
+                }`}
+              >
+                {slideshow ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                <span>{slideshow ? t.stopSlideshow : t.slideshow}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-2">
+            <button
+              onClick={() => setCleanView(false)}
+              className="flex items-center gap-1 rounded-full bg-black/60 px-3 py-1.5 text-[11px] font-medium text-white/90 backdrop-blur-md hover:bg-black/85"
+            >
+              <Minimize2 className="h-3.5 w-3.5" />
+              <span>{t.exitCleanView}</span>
+            </button>
+            <button
+              onClick={onClose}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white/90 backdrop-blur-md hover:bg-black/85"
+              aria-label="Close"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Full-Viewport Pure Image Canvas */}
+        <div className="relative flex flex-1 items-center justify-center overflow-auto p-1">
+          <img
+            src={mediaUrl}
+            alt={item.fileName}
+            onClick={handleImageTap}
+            className={`block rounded object-contain transition duration-200 ${
+              zoomed
+                ? 'max-h-none w-[180%] max-w-none cursor-zoom-out'
+                : 'max-h-[100dvh] max-w-[100vw] cursor-pointer'
+            } ${shouldBlur ? 'scale-105 blur-2xl' : ''}`}
+          />
+
+          {shouldBlur && (
+            <button
+              onClick={() => setRevealed(true)}
+              className="absolute inset-0 m-auto flex h-10 w-fit items-center gap-1.5 rounded-full border border-white/20 bg-black/75 px-4 text-xs font-medium text-white backdrop-blur-md"
+            >
+              <Eye className="h-4 w-4 text-th-teal" />
+              <span>{t.tapToReveal}</span>
+            </button>
+          )}
+
+          {hasPrev && onPrev && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onPrev();
+              }}
+              className="absolute left-2.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white/90 backdrop-blur-md hover:bg-black/75"
+              aria-label="Previous image"
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+          )}
+          {hasNext && onNext && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onNext();
+              }}
+              className="absolute right-2.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white/90 backdrop-blur-md hover:bg-black/75"
+              aria-label="Next image"
+            >
+              <ChevronRight className="h-5 w-5" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   const actionFooter = (
     <div className="flex shrink-0 items-center justify-between border-t border-white/10 bg-[#18191D] px-4 py-3">
@@ -130,7 +278,7 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
           <button
             onClick={() => onToggleFavorite(item.id)}
             className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-[#22242A] text-gray-200 hover:bg-[#2C2E36]"
-            aria-label="Favorite"
+            aria-label={t.favorites}
           >
             <Star
               className={`h-4 w-4 ${item.favorite ? 'fill-th-gold text-th-gold' : ''}`}
@@ -144,7 +292,7 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
               onClose();
             }}
             className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-[#22242A] text-red-400 hover:bg-red-500/20"
-            aria-label="Delete"
+            aria-label={t.deleteSelected}
           >
             <Trash2 className="h-4 w-4" />
           </button>
@@ -152,9 +300,17 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
         <button
           onClick={() => setZoomed((z) => !z)}
           className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-[#22242A] text-gray-200 hover:bg-[#2C2E36]"
-          title={zoomed ? 'Fit image' : 'Zoom 2x'}
+          title={zoomed ? 'Fit' : 'Zoom 2x'}
         >
           {zoomed ? <ZoomOut className="h-4 w-4" /> : <ZoomIn className="h-4 w-4" />}
+        </button>
+        <button
+          onClick={() => setCleanView(true)}
+          className="flex h-9 items-center gap-1 rounded-xl border border-white/10 bg-[#22242A] px-2.5 text-[11px] font-medium text-gray-200 hover:bg-[#2C2E36]"
+          title={t.cleanView}
+        >
+          <Maximize2 className="h-3.5 w-3.5 text-th-teal" />
+          <span className="hidden sm:inline">{t.cleanView}</span>
         </button>
       </div>
 
@@ -178,8 +334,8 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#16171B] shadow-2xl"
       >
-        {/* Mobile Sticky Header (never overlapped by image) */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#18191D] px-4 py-2.5 md:hidden">
+        {/* Mobile Sticky Header */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#18191D] px-3.5 py-2.5 md:hidden">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="truncate text-xs font-semibold text-white">{item.fileName}</span>
@@ -194,13 +350,27 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
               {item.sourceFolder ? ` · ${item.sourceFolder}` : ''}
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="shrink-0 rounded-full bg-white/10 p-1.5 text-gray-200 hover:bg-white/20 hover:text-white"
-            aria-label="Close preview"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {(hasNext || slideshow) && (
+              <button
+                onClick={() => {
+                  setCleanView(true);
+                  setSlideshow(true);
+                }}
+                className="flex h-8 items-center gap-1 rounded-full bg-white/10 px-2.5 text-[10px] font-medium text-white"
+              >
+                <Play className="h-3 w-3 text-th-teal" />
+                <span>{t.slideshow}</span>
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="rounded-full bg-white/10 p-1.5 text-gray-200 hover:bg-white/20 hover:text-white"
+              aria-label="Close preview"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Body: Single vertical scroll on mobile; split-pane on desktop */}
@@ -214,14 +384,11 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
             <img
               src={mediaUrl}
               alt={item.fileName}
-              onClick={() => {
-                if (shouldBlur) setRevealed(true);
-                else setZoomed((z) => !z);
-              }}
+              onClick={handleImageTap}
               className={`block rounded-lg object-contain transition duration-200 ${
                 zoomed
                   ? 'max-h-none w-[175%] max-w-none cursor-zoom-out'
-                  : 'max-h-[48dvh] w-auto max-w-full cursor-zoom-in md:max-h-[82vh]'
+                  : 'max-h-[48dvh] w-auto max-w-full cursor-pointer md:max-h-[82vh]'
               } ${shouldBlur ? 'scale-105 blur-2xl' : ''}`}
             />
 
@@ -231,7 +398,7 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
                 className="absolute inset-0 m-auto flex h-10 w-fit items-center gap-1.5 rounded-full border border-white/20 bg-black/75 px-4 text-xs font-medium text-white backdrop-blur-md"
               >
                 <Eye className="h-4 w-4 text-th-teal" />
-                <span>Tap to reveal</span>
+                <span>{t.tapToReveal}</span>
               </button>
             )}
 
@@ -280,12 +447,26 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
                   {item.sourceFolder ? ` · ${item.sourceFolder}` : ''}
                 </div>
               </div>
-              <button
-                onClick={onClose}
-                className="rounded-lg p-1.5 text-gray-400 hover:bg-white/10 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1">
+                {(hasNext || slideshow) && (
+                  <button
+                    onClick={() => {
+                      setCleanView(true);
+                      setSlideshow(true);
+                    }}
+                    className="rounded-lg p-1.5 text-th-teal hover:bg-white/10"
+                    title={t.slideshow}
+                  >
+                    <Play className="h-4 w-4" />
+                  </button>
+                )}
+                <button
+                  onClick={onClose}
+                  className="rounded-lg p-1.5 text-gray-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             <div className="space-y-3 p-4 text-xs md:flex-1 md:overflow-y-auto">
@@ -324,7 +505,7 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
                         onClick={handleCopyPrompt}
                         className="flex items-center gap-1 text-th-teal hover:underline"
                       >
-                        <Copy className="h-3 w-3" /> Copy
+                        <Copy className="h-3 w-3" /> {t.copy}
                       </button>
                     </div>
                     <p className="max-h-40 overflow-y-auto break-words whitespace-pre-wrap text-[11px] leading-relaxed text-gray-200">
@@ -335,7 +516,7 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
                   {meta.negativePrompt && (
                     <div className="rounded-xl border border-white/[0.08] bg-[#111214] p-3">
                       <div className="mb-1 text-[11px] font-medium text-gray-400">
-                        Negative Prompt
+                        {t.negativePrompt}
                       </div>
                       <p className="max-h-28 overflow-y-auto break-words whitespace-pre-wrap text-[11px] leading-relaxed text-gray-400">
                         {meta.negativePrompt}
@@ -346,19 +527,21 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     {meta.checkpoint && (
                       <div className="col-span-2 rounded-lg bg-[#111214] p-2">
-                        <div className="text-[10px] text-gray-500">Checkpoint</div>
+                        <div className="text-[10px] text-gray-500">{t.baseCheckpoint}</div>
                         <div className="truncate font-medium text-gray-200">{meta.checkpoint}</div>
                       </div>
                     )}
                     {meta.sampler && (
                       <div className="rounded-lg bg-[#111214] p-2">
-                        <div className="text-[10px] text-gray-500">Sampler</div>
+                        <div className="text-[10px] text-gray-500">{t.samplingMethod}</div>
                         <div className="truncate font-medium text-gray-200">{meta.sampler}</div>
                       </div>
                     )}
                     {meta.steps && (
                       <div className="rounded-lg bg-[#111214] p-2 tabular-nums">
-                        <div className="text-[10px] text-gray-500">Steps / CFG</div>
+                        <div className="text-[10px] text-gray-500">
+                          {t.steps} / CFG
+                        </div>
                         <div className="font-medium text-gray-200">
                           {meta.steps} / {meta.cfgScale ?? '—'}
                         </div>
@@ -366,7 +549,7 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
                     )}
                     {meta.seed !== undefined && (
                       <div className="col-span-2 rounded-lg bg-[#111214] p-2 tabular-nums">
-                        <div className="text-[10px] text-gray-500">Seed</div>
+                        <div className="text-[10px] text-gray-500">{t.seed}</div>
                         <div className="font-mono text-gray-200">{meta.seed}</div>
                       </div>
                     )}
@@ -374,7 +557,7 @@ export const ImageLightbox: React.FC<LightboxProps> = ({
                 </>
               ) : (
                 <div className="rounded-xl border border-white/[0.08] bg-[#111214] p-3 text-gray-400">
-                  No embedded A1111 or ComfyUI generation parameters found in this image.
+                  {t.noMetadata}
                 </div>
               )}
             </div>

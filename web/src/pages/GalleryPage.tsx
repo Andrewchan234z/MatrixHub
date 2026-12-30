@@ -1,12 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDownUp,
+  Check,
+  CheckSquare,
+  Columns2,
   FolderSync,
+  Grid3x3,
   Loader2,
   Search,
   Shuffle,
   Sparkles,
+  Square,
   Star,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { GalleryItem } from '@matrixhub/shared';
@@ -16,7 +22,9 @@ import { getT } from '../i18n/translations';
 import { ImageLightbox } from '../components/gallery/ImageLightbox';
 
 const PAGE_SIZE = 48;
+const COLS_STORAGE_KEY = 'matrixhub_gallery_cols';
 type GallerySort = 'newest' | 'oldest' | 'size_desc' | 'name_asc' | 'random';
+type GalleryCols = 1 | 2 | 3;
 
 export const GalleryPage: React.FC = () => {
   const {
@@ -38,6 +46,14 @@ export const GalleryPage: React.FC = () => {
   const [randomSeed, setRandomSeed] = useState<number>(() => Math.floor(Math.random() * 999999) + 1);
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [favOnly, setFavOnly] = useState(false);
+  const [cols, setCols] = useState<GalleryCols>(() => {
+    const saved = Number(localStorage.getItem(COLS_STORAGE_KEY));
+    return saved === 1 || saved === 3 ? saved : 2;
+  });
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
+
   const [items, setItems] = useState<GalleryItem[]>(initialGallery);
   const [total, setTotal] = useState<number>(initialTotal || initialGallery.length);
   const [sources, setSources] = useState<string[]>(gallerySources);
@@ -46,12 +62,15 @@ export const GalleryPage: React.FC = () => {
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
-  // Sync top-bar global search into local Gallery search
+  const setViewCols = (next: GalleryCols) => {
+    setCols(next);
+    localStorage.setItem(COLS_STORAGE_KEY, String(next));
+  };
+
   useEffect(() => {
     setLocalSearch(globalSearch);
   }, [globalSearch]);
 
-  // Debounce search input (220ms) for smooth mobile typing across up to 30,000 images
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(localSearch.trim()), 220);
     return () => clearTimeout(timer);
@@ -80,12 +99,10 @@ export const GalleryPage: React.FC = () => {
     [debouncedSearch, favOnly, sourceFilter, sortBy, randomSeed]
   );
 
-  // Fetch page 0 whenever search, sort, or filters change
   useEffect(() => {
     void loadPage(0, false);
   }, [loadPage]);
 
-  // Infinite scroll sentinel
   useEffect(() => {
     const node = sentinelRef.current;
     if (!node) return;
@@ -101,7 +118,7 @@ export const GalleryPage: React.FC = () => {
     return () => observer.disconnect();
   }, [items.length, total, loadingMore, loadPage]);
 
-  // Lazily fetch PNG metadata if opening an older image (>500th) whose metadata wasn't parsed eagerly
+  // Lazily fetch PNG metadata if opening an older image (>500th)
   useEffect(() => {
     if (lightboxIdx === null) return;
     const current = items[lightboxIdx];
@@ -128,30 +145,121 @@ export const GalleryPage: React.FC = () => {
     }
   };
 
+  const toggleSelectId = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+  };
+
+  const handleBatchFavorite = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setBatchBusy(true);
+    try {
+      await api.batchFavoriteGallery(ids, true);
+      const idSet = new Set(ids);
+      setItems((prev) => prev.map((x) => (idSet.has(x.id) ? { ...x, favorite: true } : x)));
+      showToast(lang === 'zh-TW' ? `已收藏 ${ids.length} 張` : `Favorited ${ids.length}`);
+      exitSelectMode();
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleBatchDelete = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (!window.confirm(t.confirmBatchDelete(ids.length))) return;
+    setBatchBusy(true);
+    try {
+      const res = await api.batchDeleteGallery(ids);
+      const idSet = new Set(ids);
+      setItems((prev) => prev.filter((x) => !idSet.has(x.id)));
+      setTotal((n) => Math.max(0, n - res.deleted));
+      showToast(lang === 'zh-TW' ? `已刪除 ${res.deleted} 張` : `Deleted ${res.deleted}`);
+      exitSelectMode();
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
   const activeLightboxItem = lightboxIdx !== null ? items[lightboxIdx] || null : null;
+
+  const gridClass =
+    cols === 1
+      ? 'mx-auto mt-4 max-w-xl space-y-4'
+      : cols === 3
+        ? 'mt-4 columns-3 gap-2 space-y-2 sm:columns-4 lg:columns-6'
+        : 'mt-4 columns-2 gap-3 space-y-3 sm:columns-3 lg:columns-4 xl:columns-5';
 
   return (
     <div className="mx-auto max-w-[1600px] px-3 py-4 sm:px-5">
       {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2">
           <h1 className="text-xl font-bold text-white">{t.navGallery}</h1>
           <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs text-gray-300 tabular-nums">
             {total.toLocaleString()}
           </span>
         </div>
 
-        <button
-          onClick={handleRescan}
-          disabled={refreshing}
-          className="flex items-center gap-1.5 rounded-full border border-white/10 bg-[#1D1E23] px-3.5 py-1.5 text-xs font-medium text-gray-200 hover:bg-[#25272E]"
-        >
-          <FolderSync className={`h-3.5 w-3.5 text-th-teal ${refreshing ? 'animate-spin' : ''}`} />
-          <span>{t.rescan}</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          {/* 3-Way Easy Watch View Switcher */}
+          <div className="flex items-center rounded-full border border-white/10 bg-[#1D1E23] p-0.5">
+            {(
+              [
+                { mode: 1 as GalleryCols, icon: Square, label: t.viewSingle },
+                { mode: 2 as GalleryCols, icon: Columns2, label: t.viewGrid2 },
+                { mode: 3 as GalleryCols, icon: Grid3x3, label: t.viewGrid3 },
+              ]
+            ).map(({ mode, icon: Icon, label }) => (
+              <button
+                key={mode}
+                onClick={() => setViewCols(mode)}
+                className={`flex h-7 w-7 items-center justify-center rounded-full transition ${
+                  cols === mode ? 'bg-white text-[#111214]' : 'text-gray-400 hover:text-white'
+                }`}
+                title={label}
+                aria-label={label}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            ))}
+          </div>
+
+          <button
+            onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+            className={`flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+              selectMode
+                ? 'border-th-accent bg-th-accent/20 text-white'
+                : 'border-white/10 bg-[#1D1E23] text-gray-200 hover:bg-[#25272E]'
+            }`}
+          >
+            <CheckSquare className="h-3.5 w-3.5 text-th-orange" />
+            <span className="hidden sm:inline">{selectMode ? t.cancel : t.selectMode}</span>
+          </button>
+
+          <button
+            onClick={handleRescan}
+            disabled={refreshing}
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-[#1D1E23] text-gray-200 hover:bg-[#25272E] sm:w-auto sm:gap-1.5 sm:px-3"
+            title={t.rescan}
+          >
+            <FolderSync className={`h-3.5 w-3.5 text-th-teal ${refreshing ? 'animate-spin' : ''}`} />
+            <span className="hidden text-xs font-medium sm:inline">{t.rescan}</span>
+          </button>
+        </div>
       </div>
 
-      {/* Dedicated Gallery Search Bar + Sort Selector (Works smoothly on Android & Desktop) */}
+      {/* Dedicated Gallery Search Bar + Sort Selector */}
       <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
@@ -159,18 +267,14 @@ export const GalleryPage: React.FC = () => {
             type="text"
             value={localSearch}
             onChange={(e) => setLocalSearch(e.target.value)}
-            placeholder={
-              lang === 'zh-TW'
-                ? '搜尋提示詞、模型名稱、種子或檔名...'
-                : 'Search prompts, checkpoints, seeds, or filenames...'
-            }
+            placeholder={t.gallerySearchPlaceholder}
             className="h-10 w-full rounded-xl border border-white/10 bg-[#1B1C20] pl-9 pr-8 text-xs text-white placeholder-gray-500 outline-none transition focus:border-white/25 focus:bg-[#22242A]"
           />
           {localSearch && (
             <button
               onClick={() => setLocalSearch('')}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-gray-400 hover:text-white"
-              aria-label="Clear search"
+              aria-label={t.clear}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -191,15 +295,11 @@ export const GalleryPage: React.FC = () => {
               }}
               className="h-10 w-full appearance-none rounded-xl border border-white/10 bg-[#1B1C20] pl-8 pr-7 text-xs font-medium text-gray-100 outline-none focus:border-white/25 sm:w-44"
             >
-              <option value="newest">{lang === 'zh-TW' ? '排序：最新優先' : 'Sort: Newest'}</option>
-              <option value="oldest">{lang === 'zh-TW' ? '排序：最舊優先' : 'Sort: Oldest'}</option>
-              <option value="size_desc">
-                {lang === 'zh-TW' ? '排序：檔案大小 (大→小)' : 'Sort: Largest File'}
-              </option>
-              <option value="name_asc">
-                {lang === 'zh-TW' ? '排序：檔名 (A → Z)' : 'Sort: Name (A–Z)'}
-              </option>
-              <option value="random">{lang === 'zh-TW' ? '排序：隨機洗牌' : 'Sort: Shuffle'}</option>
+              <option value="newest">{t.sortNewest}</option>
+              <option value="oldest">{t.sortOldest}</option>
+              <option value="size_desc">{t.sortLargest}</option>
+              <option value="name_asc">{t.sortNameAsc}</option>
+              <option value="random">{t.sortShuffle}</option>
             </select>
           </div>
 
@@ -207,10 +307,10 @@ export const GalleryPage: React.FC = () => {
             <button
               onClick={() => setRandomSeed(Math.floor(Math.random() * 999999) + 1)}
               className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-[#1B1C20] px-3 text-xs font-medium text-th-teal hover:bg-[#25272E]"
-              title="Reshuffle"
+              title={t.reshuffle}
             >
               <Shuffle className="h-3.5 w-3.5" />
-              <span>{lang === 'zh-TW' ? '再洗牌' : 'Shuffle'}</span>
+              <span>{t.reshuffle}</span>
             </button>
           )}
         </div>
@@ -240,7 +340,7 @@ export const GalleryPage: React.FC = () => {
               : 'bg-[#1B1C20] text-gray-300 hover:bg-[#25272E]'
           }`}
         >
-          <Star className="h-3 w-3" /> {lang === 'zh-TW' ? '收藏' : 'Favorites'}
+          <Star className="h-3 w-3" /> {t.favorites}
         </button>
 
         {sources.map((src) => (
@@ -258,78 +358,124 @@ export const GalleryPage: React.FC = () => {
         ))}
       </div>
 
-      {/* Fast WebP Masonry Grid */}
+      {/* Easy Watch Gallery Grid */}
       {items.length === 0 && !loadingMore ? (
         <div className="mt-14 rounded-2xl border border-dashed border-white/10 bg-[#18191D] py-16 text-center text-xs text-gray-400">
-          {debouncedSearch
-            ? lang === 'zh-TW'
-              ? `找不到符合「${debouncedSearch}」的圖片`
-              : `No images match "${debouncedSearch}"`
-            : lang === 'zh-TW'
-              ? '目前還沒有圖片。'
-              : 'No images found in your local outputs yet.'}
+          {debouncedSearch ? t.noGalleryMatch(debouncedSearch) : t.noGalleryImages}
         </div>
       ) : (
-        <div className="mt-4 columns-2 gap-3 space-y-3 sm:columns-3 lg:columns-4 xl:columns-5">
+        <div className={gridClass}>
           {items.map((item, idx) => {
-            const thumbSrc = withMediaToken(item.thumbnailUrl || item.url) || item.url;
+            const thumbSrc = withMediaToken(cols === 1 ? item.url : item.thumbnailUrl || item.url) || item.url;
             const ratioStyle =
-              item.width && item.height ? { aspectRatio: `${item.width} / ${item.height}` } : undefined;
+              cols !== 1 && item.width && item.height
+                ? { aspectRatio: `${item.width} / ${item.height}` }
+                : undefined;
+            const isSelected = selectedIds.has(item.id);
+
             return (
               <div
                 key={item.id}
-                onClick={() => setLightboxIdx(idx)}
+                onClick={() => {
+                  if (selectMode) toggleSelectId(item.id);
+                  else setLightboxIdx(idx);
+                }}
                 style={ratioStyle}
-                className="group relative break-inside-avoid cursor-pointer overflow-hidden rounded-xl border border-white/[0.08] bg-[#1B1C20]"
+                className={`group relative break-inside-avoid cursor-pointer overflow-hidden rounded-xl border bg-[#1B1C20] transition ${
+                  isSelected
+                    ? 'border-th-accent ring-2 ring-th-accent/60'
+                    : 'border-white/[0.08]'
+                }`}
               >
                 <img
                   src={thumbSrc}
                   alt={item.fileName}
                   loading="lazy"
                   decoding="async"
-                  className={`block h-auto w-full object-cover transition duration-300 group-hover:scale-[1.03] ${
-                    privacyBlur ? 'scale-110 blur-xl' : ''
-                  }`}
+                  className={`block h-auto w-full object-cover transition duration-300 ${
+                    cols !== 3 ? 'group-hover:scale-[1.02]' : ''
+                  } ${privacyBlur ? 'scale-110 blur-xl' : ''}`}
                 />
 
-                <button
-                  onClick={async (e) => {
-                    e.stopPropagation();
-                    const res = await api.toggleGalleryFavorite(item.id);
-                    setItems((prev) =>
-                      prev.map((x) => (x.id === item.id ? { ...x, favorite: res.favorite } : x))
-                    );
-                  }}
-                  className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-gray-200 opacity-0 backdrop-blur-md transition group-hover:opacity-100"
-                >
-                  <Star
-                    className={`h-3.5 w-3.5 ${item.favorite ? 'fill-th-gold text-th-gold' : ''}`}
-                  />
-                </button>
-
-                <div className="absolute inset-x-0 bottom-0 flex items-end justify-between bg-gradient-to-t from-black/85 via-black/35 to-transparent p-2.5 opacity-0 transition group-hover:opacity-100">
-                  <div className="min-w-0 pr-2">
-                    <p className="truncate text-[11px] font-medium text-white">
-                      {item.metadata?.prompt || item.fileName}
-                    </p>
-                    <p className="text-[10px] text-gray-400">
-                      {item.width && item.height
-                        ? `${item.width}×${item.height}`
-                        : item.sourceFolder}
-                    </p>
+                {/* Multi-select checkbox badge */}
+                {selectMode && (
+                  <div
+                    className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-full border text-white shadow ${
+                      isSelected
+                        ? 'border-th-accent bg-th-accent'
+                        : 'border-white/60 bg-black/55 backdrop-blur-sm'
+                    }`}
+                  >
+                    {isSelected && <Check className="h-3.5 w-3.5" />}
                   </div>
-                  {item.metadata && (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        applyMetadataToStudio(item.metadata!);
-                      }}
-                      className="flex shrink-0 items-center gap-1 rounded-full bg-th-gradient px-2.5 py-1 text-[10px] font-semibold text-white"
-                    >
-                      <Sparkles className="h-2.5 w-2.5" /> {t.remix}
-                    </button>
-                  )}
-                </div>
+                )}
+
+                {/* Star indicator / toggle */}
+                {!selectMode && (
+                  <button
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      const res = await api.toggleGalleryFavorite(item.id);
+                      setItems((prev) =>
+                        prev.map((x) => (x.id === item.id ? { ...x, favorite: res.favorite } : x))
+                      );
+                    }}
+                    className={`absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-gray-200 backdrop-blur-md transition ${
+                      item.favorite ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                    }`}
+                    aria-label={t.favorites}
+                  >
+                    <Star
+                      className={`h-3.5 w-3.5 ${item.favorite ? 'fill-th-gold text-th-gold' : ''}`}
+                    />
+                  </button>
+                )}
+
+                {/* Single-column Easy Watch persistent bottom strip (IG-style) */}
+                {cols === 1 && !selectMode && (
+                  <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] bg-[#18191D] px-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-gray-100">
+                        {item.metadata?.prompt || item.fileName}
+                      </p>
+                      <p className="text-[10px] text-gray-400 tabular-nums">
+                        {item.width && item.height ? `${item.width}×${item.height}` : item.sourceFolder}
+                        {item.metadata?.checkpoint ? ` · ${item.metadata.checkpoint}` : ''}
+                      </p>
+                    </div>
+                    {item.metadata && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          applyMetadataToStudio(item.metadata!);
+                        }}
+                        className="flex shrink-0 items-center gap-1 rounded-full bg-th-gradient px-3 py-1.5 text-[11px] font-semibold text-white"
+                      >
+                        <Sparkles className="h-3 w-3" /> {t.remix}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* 2-Col subtle overlay */}
+                {cols === 2 && !selectMode && (
+                  <div className="absolute inset-x-0 bottom-0 flex items-end justify-between bg-gradient-to-t from-black/80 via-black/30 to-transparent p-2 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100">
+                    <p className="min-w-0 truncate pr-1.5 text-[10px] font-medium text-white/90">
+                      {item.metadata?.checkpoint || item.fileName}
+                    </p>
+                    {item.metadata && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          applyMetadataToStudio(item.metadata!);
+                        }}
+                        className="flex shrink-0 items-center gap-0.5 rounded-full bg-th-gradient px-2 py-0.5 text-[10px] font-semibold text-white"
+                      >
+                        <Sparkles className="h-2.5 w-2.5" /> {t.remix}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -340,26 +486,50 @@ export const GalleryPage: React.FC = () => {
       <div ref={sentinelRef} className="flex items-center justify-center py-6 text-xs text-gray-500">
         {loadingMore ? (
           <span className="inline-flex items-center gap-1.5">
-            <Loader2 className="h-4 w-4 animate-spin text-th-teal" />{' '}
-            {lang === 'zh-TW' ? '載入更多中...' : 'Loading more...'}
+            <Loader2 className="h-4 w-4 animate-spin text-th-teal" /> {t.loadingMore}
           </span>
         ) : items.length < total ? (
           <button
             onClick={() => void loadPage(items.length, true)}
             className="rounded-full border border-white/10 bg-[#1B1C20] px-4 py-1.5 text-gray-300 hover:text-white"
           >
-            {lang === 'zh-TW'
-              ? `載入更多 (${items.length} / ${total})`
-              : `Load more (${items.length} / ${total})`}
+            {t.loadMore(items.length, total)}
           </button>
         ) : items.length > 0 ? (
-          <span>
-            {lang === 'zh-TW'
-              ? `已顯示全部 ${items.length} / ${total} 張`
-              : `Showing all ${items.length} of ${total} images`}
-          </span>
+          <span>{t.showingAll(items.length, total)}</span>
         ) : null}
       </div>
+
+      {/* Floating Batch Action Bar */}
+      {selectMode && (
+        <div className="fixed inset-x-3 bottom-20 z-40 mx-auto flex max-w-md items-center justify-between gap-2 rounded-2xl border border-white/15 bg-[#1B1C22]/95 px-3.5 py-2.5 shadow-2xl backdrop-blur-xl md:bottom-5">
+          <span className="text-xs font-semibold text-white tabular-nums">
+            {t.selectedCount(selectedIds.size)}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={handleBatchFavorite}
+              disabled={batchBusy || selectedIds.size === 0}
+              className="flex items-center gap-1 rounded-xl bg-th-gold/20 px-3 py-1.5 text-xs font-medium text-th-gold disabled:opacity-40"
+            >
+              <Star className="h-3.5 w-3.5" /> {t.favoriteSelected}
+            </button>
+            <button
+              onClick={handleBatchDelete}
+              disabled={batchBusy || selectedIds.size === 0}
+              className="flex items-center gap-1 rounded-xl bg-red-500/20 px-3 py-1.5 text-xs font-medium text-red-300 disabled:opacity-40"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> {t.deleteSelected}
+            </button>
+            <button
+              onClick={exitSelectMode}
+              className="rounded-xl bg-white/10 px-2.5 py-1.5 text-xs text-gray-200"
+            >
+              {t.cancel}
+            </button>
+          </div>
+        </div>
+      )}
 
       <ImageLightbox
         item={activeLightboxItem}

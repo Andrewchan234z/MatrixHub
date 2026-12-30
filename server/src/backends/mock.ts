@@ -119,6 +119,7 @@ export function createProceduralPng(
 
 function formatA1111Parameters(params: StudioParams, seed: number): string {
   const loraTags = params.loras
+    .filter((l) => l.enabled !== false)
     .map((l) => `<lora:${l.displayName || l.name}:${l.weight}>`)
     .join(' ');
   const pos = [params.prompt.trim(), loraTags].filter(Boolean).join(', ');

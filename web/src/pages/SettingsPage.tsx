@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Cpu,
   FolderOpen,
   Globe,
+  KeyRound,
   QrCode,
   RefreshCw,
   Save,
@@ -10,7 +12,7 @@ import {
   Shield,
   XCircle,
 } from 'lucide-react';
-import type { AppConfig, BackendPreference } from '@matrixhub/shared';
+import type { AppConfig, BackendPreference, LlmStatus } from '@matrixhub/shared';
 import { api } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
 import { getT } from '../i18n/translations';
@@ -29,10 +31,18 @@ export const SettingsPage: React.FC = () => {
   const t = getT(lang);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [saving, setSaving] = useState(false);
+  const [llmStatus, setLlmStatus] = useState<LlmStatus | null>(null);
 
   useEffect(() => {
     void api.getConfig().then(setConfig).catch(() => {});
+    void api.getLlmStatus().then(setLlmStatus).catch(() => {});
   }, []);
+
+  const probeLlm = async () => {
+    const res = await api.getLlmStatus();
+    setLlmStatus(res);
+    showToast(`${res.provider.toUpperCase()}: ${res.activeModel || res.error || 'Checked'}`);
+  };
 
   const handleSave = async () => {
     if (!config) return;
@@ -57,9 +67,7 @@ export const SettingsPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-white">{t.settingsTitle}</h1>
-          <p className="mt-0.5 text-xs text-gray-400">
-            Point MatrixHub to your local Stability Matrix Data folder and ComfyUI / Forge APIs.
-          </p>
+          <p className="mt-0.5 text-xs text-gray-400">{t.settingsSubtitle}</p>
         </div>
         <button
           onClick={handleSave}
@@ -67,7 +75,7 @@ export const SettingsPage: React.FC = () => {
           className="flex items-center gap-1.5 rounded-full bg-th-gradient px-5 py-2 text-xs font-semibold text-white shadow-lg hover:bg-th-gradient-hover disabled:opacity-50"
         >
           <Save className="h-3.5 w-3.5" />
-          <span>{saving ? 'Saving...' : t.saveSettings}</span>
+          <span>{saving ? t.saving : t.saveSettings}</span>
         </button>
       </div>
 
@@ -80,11 +88,11 @@ export const SettingsPage: React.FC = () => {
           </div>
           {systemStatus?.stabilityMatrixDetected ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-              <CheckCircle2 className="h-3 w-3" /> Detected
+              <CheckCircle2 className="h-3 w-3" /> {t.detected}
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
-              <XCircle className="h-3 w-3" /> Demo Catalog (Folder not set)
+              <XCircle className="h-3 w-3" /> {t.notDetected}
             </span>
           )}
         </div>
@@ -99,7 +107,7 @@ export const SettingsPage: React.FC = () => {
 
         {systemStatus?.installedPackages && systemStatus.installedPackages.length > 0 && (
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-gray-400">
-            <span>Installed Packages:</span>
+            <span>{t.installedPackages}:</span>
             {systemStatus.installedPackages.map((pkg) => (
               <span key={pkg} className="rounded-md bg-white/10 px-2 py-0.5 text-gray-200">
                 {pkg}
@@ -120,17 +128,17 @@ export const SettingsPage: React.FC = () => {
             onClick={() => refreshSystem()}
             className="flex items-center gap-1 text-xs text-th-teal hover:underline"
           >
-            <RefreshCw className="h-3 w-3" /> Probe Now
+            <RefreshCw className="h-3 w-3" /> {t.probeNow}
           </button>
         </div>
 
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {(
             [
-              { id: 'auto', label: 'Auto (Recommended)' },
+              { id: 'auto', label: t.auto },
               { id: 'comfyui', label: 'ComfyUI' },
               { id: 'forge', label: 'Forge / A1111' },
-              { id: 'mock', label: 'Demo Mode' },
+              { id: 'mock', label: t.backendDemo },
             ] as Array<{ id: BackendPreference; label: string }>
           ).map((opt) => (
             <button
@@ -218,27 +226,180 @@ export const SettingsPage: React.FC = () => {
         </div>
       </section>
 
-      {/* 3. Phone Pairing & Remote 4G/5G Access */}
+      {/* 3. Local LLM Prompt Revise Engine (Ollama / LM Studio) */}
+      <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#18191D] p-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <Cpu className="h-4 w-4 text-th-teal" />
+            <span>{t.llmSectionTitle}</span>
+          </div>
+          <button
+            onClick={() => void probeLlm()}
+            className="flex items-center gap-1 text-xs text-th-teal hover:underline"
+          >
+            <RefreshCw className="h-3 w-3" /> {t.llmProbeBtn}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {(
+            [
+              { id: 'auto', label: t.auto },
+              { id: 'ollama', label: 'Ollama' },
+              { id: 'lmstudio', label: 'LM Studio' },
+              { id: 'builtin', label: 'Built-in 85k' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              onClick={() =>
+                setConfig({
+                  ...config,
+                  llm: {
+                    provider: opt.id,
+                    ollamaUrl: config.llm?.ollamaUrl || 'http://127.0.0.1:11434',
+                    lmStudioUrl: config.llm?.lmStudioUrl || 'http://127.0.0.1:1234',
+                    model: config.llm?.model || '',
+                  },
+                })
+              }
+              className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                (config.llm?.provider || 'auto') === opt.id
+                  ? 'border-th-accent bg-th-accent/15 text-white'
+                  : 'border-white/10 bg-[#111214] text-gray-400 hover:text-white'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="text-[11px] text-gray-400">Ollama URL</label>
+            <input
+              type="text"
+              value={config.llm?.ollamaUrl || 'http://127.0.0.1:11434'}
+              onChange={(e) =>
+                setConfig({
+                  ...config,
+                  llm: {
+                    provider: config.llm?.provider || 'auto',
+                    ollamaUrl: e.target.value,
+                    lmStudioUrl: config.llm?.lmStudioUrl || 'http://127.0.0.1:1234',
+                    model: config.llm?.model || '',
+                  },
+                })
+              }
+              className="mt-1 w-full rounded-lg border border-white/10 bg-[#111214] px-2.5 py-1.5 font-mono text-xs text-white outline-none"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] text-gray-400">LM Studio URL</label>
+            <input
+              type="text"
+              value={config.llm?.lmStudioUrl || 'http://127.0.0.1:1234'}
+              onChange={(e) =>
+                setConfig({
+                  ...config,
+                  llm: {
+                    provider: config.llm?.provider || 'auto',
+                    ollamaUrl: config.llm?.ollamaUrl || 'http://127.0.0.1:11434',
+                    lmStudioUrl: e.target.value,
+                    model: config.llm?.model || '',
+                  },
+                })
+              }
+              className="mt-1 w-full rounded-lg border border-white/10 bg-[#111214] px-2.5 py-1.5 font-mono text-xs text-white outline-none"
+            />
+          </div>
+        </div>
+
+        {llmStatus && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#111214] px-3 py-2 text-[11px]">
+            <span className="text-gray-300">
+              Active:{' '}
+              <strong className="text-th-teal">
+                {llmStatus.provider.toUpperCase()} · {llmStatus.activeModel || 'None'}
+              </strong>
+            </span>
+            {llmStatus.models.length > 0 && llmStatus.provider !== 'builtin' && (
+              <select
+                value={config.llm?.model || llmStatus.activeModel || ''}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    llm: {
+                      provider: config.llm?.provider || 'auto',
+                      ollamaUrl: config.llm?.ollamaUrl || 'http://127.0.0.1:11434',
+                      lmStudioUrl: config.llm?.lmStudioUrl || 'http://127.0.0.1:1234',
+                      model: e.target.value,
+                    },
+                  })
+                }
+                className="rounded-lg border border-white/10 bg-[#18191D] px-2 py-1 text-[11px] text-white outline-none"
+              >
+                {llmStatus.models.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 4. Online Browser API Keys (Civitai & Hugging Face) */}
+      <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#18191D] p-4">
+        <div className="flex items-center gap-2 text-sm font-semibold text-white">
+          <KeyRound className="h-4 w-4 text-th-orange" />
+          <span>{t.civitaiApiKeyLabel}</span>
+        </div>
+        <input
+          type="password"
+          value={config.civitai?.apiKey || ''}
+          onChange={(e) => setConfig({ ...config, civitai: { apiKey: e.target.value } })}
+          placeholder="civitai_..."
+          className="w-full rounded-xl border border-white/10 bg-[#111214] px-3.5 py-2 font-mono text-xs text-white placeholder-gray-600 outline-none"
+        />
+        <p className="text-[11px] text-gray-500">{t.civitaiApiKeyHint}</p>
+
+        <div className="border-t border-white/[0.08] pt-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <KeyRound className="h-4 w-4 text-th-teal" />
+            <span>{t.hfTokenLabel}</span>
+          </div>
+          <input
+            type="password"
+            value={config.huggingface?.token || ''}
+            onChange={(e) => setConfig({ ...config, huggingface: { token: e.target.value } })}
+            placeholder="hf_..."
+            className="mt-2 w-full rounded-xl border border-white/10 bg-[#111214] px-3.5 py-2 font-mono text-xs text-white placeholder-gray-600 outline-none"
+          />
+          <p className="mt-1.5 text-[11px] text-gray-500">{t.hfTokenHint}</p>
+        </div>
+      </section>
+
+      {/* 5. Phone Pairing & Remote 4G/5G Access */}
       <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#18191D] p-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Shield className="h-4 w-4 text-th-teal" />
-            <span>Phone Security &amp; Remote 4G/5G Access</span>
+            <span>{t.phoneSecurityTitle}</span>
           </div>
           <button
             onClick={() => setPairModalOpen(true)}
             className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-medium text-white hover:bg-white/10"
           >
-            <QrCode className="h-3.5 w-3.5 text-th-teal" /> Show QR Code
+            <QrCode className="h-3.5 w-3.5 text-th-teal" /> {t.showQrCode}
           </button>
         </div>
 
         <label className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-[#111214] p-3 text-xs">
           <div>
-            <div className="font-medium text-gray-100">Require QR / PIN pairing on LAN &amp; Remote</div>
-            <div className="text-[11px] text-gray-500">
-              Blocks unauthorized devices on your Wi-Fi or tunnel until paired with your PC&apos;s PIN.
-            </div>
+            <div className="font-medium text-gray-100">{t.requirePairingTitle}</div>
+            <div className="text-[11px] text-gray-500">{t.requirePairingDesc}</div>
           </div>
           <input
             type="checkbox"
@@ -255,7 +416,7 @@ export const SettingsPage: React.FC = () => {
 
         <div>
           <label className="flex items-center gap-1.5 text-xs font-medium text-gray-300">
-            <Globe className="h-3.5 w-3.5 text-th-orange" /> Optional Remote Base URL (Tailscale / Cloudflare Tunnel)
+            <Globe className="h-3.5 w-3.5 text-th-orange" /> {t.remoteBaseUrl}
           </label>
           <input
             type="text"

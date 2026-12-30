@@ -132,8 +132,9 @@ export function buildComfyUiGraph(
     clipRef = [clipSkipId, 0];
   }
 
-  // 4. LoRA chain
+  // 4. LoRA chain (skip temporarily paused LoRAs)
   for (const lora of params.loras) {
+    if (lora.enabled === false) continue;
     const loraId = alloc();
     graph[loraId] = {
       class_type: 'LoraLoader',

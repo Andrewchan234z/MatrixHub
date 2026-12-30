@@ -103,7 +103,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <div className="flex items-center gap-1.5 text-sm font-bold tracking-tight text-white">
                 MatrixHub
                 <span className="hidden rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-th-orange sm:inline">
-                  v1.0
+                  v1.2
                 </span>
               </div>
               <div className="hidden text-[10px] text-gray-400 sm:block">{t.brandSub}</div>
@@ -258,7 +258,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <span
                 className={`h-1.5 w-1.5 rounded-full ${wsConnected ? 'bg-emerald-400' : 'bg-amber-400'}`}
               />
-              {sidebarExpanded && <span>{wsConnected ? 'Live Sync' : 'Reconnecting'}</span>}
+              {sidebarExpanded && <span>{wsConnected ? t.liveSync : t.reconnecting}</span>}
             </div>
           </div>
         </aside>
@@ -274,7 +274,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <div className="flex items-center justify-between border-b border-white/10 pb-3">
                 <div className="flex items-center gap-2">
                   <img src="/icon.svg" alt="MatrixHub" className="h-7 w-7 rounded-lg" />
-                  <span className="text-sm font-bold text-white">MatrixHub v1.0</span>
+                  <span className="text-sm font-bold text-white">MatrixHub v1.2</span>
                 </div>
                 <button
                   onClick={() => setMobileDrawerOpen(false)}
@@ -369,7 +369,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           )}
           <div className="min-w-[116px]">
             <div className="flex items-center justify-between text-[11px] font-semibold text-white">
-              <span>Generating...</span>
+              <span>{t.generating}</span>
               <span className="font-mono text-th-teal tabular-nums">
                 {Math.round((runningJob.progress || 0) * 100)}%
               </span>

@@ -8,7 +8,12 @@ import fastifyStatic from '@fastify/static';
 import type { WebSocket } from 'ws';
 import type {
   AppConfig,
+  CivArchivePlatform,
+  CivitaiModelResult,
+  CivitaiModelVersion,
+  GenericDownloadRequest,
   ModelCategory,
+  PromptReviseRequest,
   StudioParams,
   StudioPreset,
   SystemStatus,
@@ -32,6 +37,11 @@ import { MockAdapter } from './backends/mock.js';
 import { JobManager } from './queue/jobManager.js';
 import { WorkflowPresetStore } from './store/workflowsAndPresets.js';
 import { readGpuStats } from './system/gpuStats.js';
+import { ModelDownloadManager, searchCivitaiModels } from './browser/civitai.js';
+import { getCivArchiveModelDetails, searchCivArchive } from './browser/civarchive.js';
+import { getHuggingFaceRepoFiles, searchHuggingFaceModels } from './browser/huggingface.js';
+import { searchOpenModelDb } from './browser/openmodeldb.js';
+import { detectLocalLlm, revisePrompt } from './llm/promptReviser.js';
 
 export interface MatrixHubRuntime {
   app: FastifyInstance;
@@ -111,6 +121,16 @@ export async function createServer(): Promise<MatrixHubRuntime> {
   watcher.watch(initialDir);
   app.addHook('onClose', async () => {
     watcher.close();
+  });
+
+  const downloadManager = new ModelDownloadManager(() => {
+    models.refresh(configStore.get().stabilityMatrixDataDir);
+    void forgeAdapter.refreshModelLists().catch(() => {});
+    broadcast({ type: 'models:updated', counts: models.getCounts() });
+    void buildSystemStatus().then((status) => broadcast({ type: 'system:status', status }));
+  });
+  downloadManager.subscribe((download) => {
+    broadcast({ type: 'download:updated', download });
   });
 
   async function buildSystemStatus(): Promise<SystemStatus> {
@@ -287,6 +307,203 @@ export async function createServer(): Promise<MatrixHubRuntime> {
     return fs.createReadStream(previewPath);
   });
 
+  // ---- Civitai Model Browser & Stability Matrix Downloader ----
+  app.get<{
+    Querystring: {
+      query?: string;
+      type?: string;
+      baseModel?: string;
+      sort?: 'Most Downloaded' | 'Highest Rated' | 'Newest';
+      nsfw?: string;
+      limit?: string;
+      cursor?: string;
+    };
+  }>('/api/browser/civitai', async (req, reply) => {
+    try {
+      const cfg = configStore.get();
+      const result = await searchCivitaiModels({
+        query: req.query.query,
+        type: req.query.type,
+        baseModel: req.query.baseModel,
+        sort: req.query.sort,
+        nsfw: req.query.nsfw === 'true',
+        limit: Number(req.query.limit) || 20,
+        cursor: req.query.cursor,
+        apiKey: cfg.civitai?.apiKey,
+      });
+      return result;
+    } catch (err) {
+      return reply
+        .code(502)
+        .send({ error: err instanceof Error ? err.message : 'Civitai request failed' });
+    }
+  });
+
+  app.get('/api/browser/downloads', async () => ({
+    downloads: downloadManager.list(),
+  }));
+
+  app.post<{ Body: { model: CivitaiModelResult; version: CivitaiModelVersion } }>(
+    '/api/browser/download',
+    async (req, reply) => {
+      if (!req.body?.model || !req.body?.version?.downloadUrl) {
+        return reply.code(400).send({ error: 'model and version with downloadUrl required' });
+      }
+      const cfg = configStore.get();
+      const task = downloadManager.startDownload(
+        req.body.model,
+        req.body.version,
+        cfg.stabilityMatrixDataDir,
+        cfg.civitai?.apiKey
+      );
+      return { download: task };
+    }
+  );
+
+  app.post<{ Params: { id: string } }>('/api/browser/downloads/:id/cancel', async (req) => ({
+    ok: downloadManager.cancel(req.params.id),
+  }));
+
+  // ---- CivArchive (Multi-platform including TensorArt) ----
+  app.get<{
+    Querystring: {
+      q?: string;
+      platform?: CivArchivePlatform;
+      sort?: 'newest' | 'oldest' | 'top' | 'relevance' | 'deleted_newest' | 'deleted_oldest';
+      rating?: 'all' | 'explicit' | 'safe';
+      platformStatus?: 'all' | 'available' | 'deleted';
+      kind?: 'all' | 'version' | 'user' | 'file' | 'model' | 'article';
+      period?: 'week' | 'month' | 'quarter' | 'half' | 'year' | 'all';
+      type?: string;
+      baseModel?: string;
+      page?: string;
+    };
+  }>('/api/browser/civarchive', async (req, reply) => {
+    try {
+      return await searchCivArchive({
+        query: req.query.q,
+        platform: req.query.platform,
+        sort: req.query.sort,
+        rating: req.query.rating,
+        platformStatus: req.query.platformStatus,
+        kind: req.query.kind,
+        period: req.query.period,
+        type: req.query.type,
+        baseModel: req.query.baseModel,
+        page: req.query.page ? Number(req.query.page) : 1,
+      });
+    } catch (err) {
+      return reply
+        .code(502)
+        .send({ error: err instanceof Error ? err.message : 'CivArchive request failed' });
+    }
+  });
+
+  app.get<{ Querystring: { url?: string } }>('/api/browser/civarchive/details', async (req, reply) => {
+    if (!req.query.url || !req.query.url.trim()) {
+      return reply.code(400).send({ error: 'url query parameter is required' });
+    }
+    try {
+      return await getCivArchiveModelDetails(req.query.url);
+    } catch (err) {
+      return reply
+        .code(502)
+        .send({ error: err instanceof Error ? err.message : 'CivArchive detail request failed' });
+    }
+  });
+
+  // ---- Hugging Face Hub ----
+  app.get<{
+    Querystring: {
+      q?: string;
+      filter?: string;
+      sort?: 'downloads' | 'likes' | 'lastModified';
+      limit?: string;
+    };
+  }>('/api/browser/huggingface', async (req, reply) => {
+    try {
+      const cfg = configStore.get();
+      return await searchHuggingFaceModels({
+        query: req.query.q,
+        filter: req.query.filter,
+        sort: req.query.sort,
+        limit: req.query.limit ? Number(req.query.limit) : 24,
+        hfToken: cfg.huggingface?.token,
+      });
+    } catch (err) {
+      return reply
+        .code(502)
+        .send({ error: err instanceof Error ? err.message : 'Hugging Face request failed' });
+    }
+  });
+
+  app.get<{ Querystring: { repoId?: string } }>('/api/browser/huggingface/files', async (req, reply) => {
+    if (!req.query.repoId || !req.query.repoId.trim()) {
+      return reply.code(400).send({ error: 'repoId query parameter is required' });
+    }
+    try {
+      const cfg = configStore.get();
+      return await getHuggingFaceRepoFiles(req.query.repoId, cfg.huggingface?.token);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Hugging Face repo files request failed';
+      return reply.code(msg.includes('Invalid Hugging Face') ? 400 : 502).send({ error: msg });
+    }
+  });
+
+  // ---- OpenModelDB (Upscalers) ----
+  app.get<{
+    Querystring: {
+      q?: string;
+      scale?: string;
+      arch?: string;
+      page?: string;
+      limit?: string;
+    };
+  }>('/api/browser/openmodeldb', async (req, reply) => {
+    try {
+      return await searchOpenModelDb({
+        query: req.query.q,
+        scale: req.query.scale,
+        arch: req.query.arch,
+        page: req.query.page ? Number(req.query.page) : 1,
+        limit: req.query.limit ? Number(req.query.limit) : 24,
+      });
+    } catch (err) {
+      return reply
+        .code(502)
+        .send({ error: err instanceof Error ? err.message : 'OpenModelDB request failed' });
+    }
+  });
+
+  // ---- Generic Multi-Platform / Direct URL Download ----
+  app.post<{ Body: GenericDownloadRequest }>('/api/browser/download-generic', async (req, reply) => {
+    const body = req.body;
+    if (!body?.downloadUrl || !body?.modelName || !body?.targetFolder) {
+      return reply
+        .code(400)
+        .send({ error: 'downloadUrl, modelName, and targetFolder are required' });
+    }
+    try {
+      const cfg = configStore.get();
+      const task = downloadManager.startGenericDownload(body, cfg.stabilityMatrixDataDir, {
+        civitaiApiKey: cfg.civitai?.apiKey,
+        hfToken: cfg.huggingface?.token,
+      });
+      return { download: task };
+    } catch (err) {
+      return reply
+        .code(400)
+        .send({ error: err instanceof Error ? err.message : 'Invalid download request' });
+    }
+  });
+
+  // ---- Local LLM & Dynamic Prompt Revise Machine ----
+  app.get('/api/llm/status', async () => detectLocalLlm(configStore.get()));
+
+  app.post<{ Body: PromptReviseRequest }>('/api/prompt/revise', async (req) =>
+    revisePrompt(req.body, configStore.get(), tags)
+  );
+
   // ---- Gallery ----
   app.get<{
     Querystring: {
@@ -349,6 +566,25 @@ export async function createServer(): Promise<MatrixHubRuntime> {
     id: req.params.id,
     favorite: gallery.toggleFavorite(req.params.id),
   }));
+
+  app.post<{ Body: { ids: string[]; favorite: boolean } }>(
+    '/api/gallery/batch-favorite',
+    async (req, reply) => {
+      if (!Array.isArray(req.body?.ids)) {
+        return reply.code(400).send({ error: 'ids array required' });
+      }
+      const updated = gallery.batchSetFavorite(req.body.ids, Boolean(req.body.favorite));
+      return { ok: true, updated };
+    }
+  );
+
+  app.post<{ Body: { ids: string[] } }>('/api/gallery/batch-delete', async (req, reply) => {
+    if (!Array.isArray(req.body?.ids)) {
+      return reply.code(400).send({ error: 'ids array required' });
+    }
+    const deleted = gallery.batchDelete(req.body.ids);
+    return { ok: true, deleted };
+  });
 
   app.delete<{ Params: { id: string } }>('/api/gallery/:id', async (req, reply) => {
     const ok = gallery.deleteItem(req.params.id);

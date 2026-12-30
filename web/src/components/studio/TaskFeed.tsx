@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   List,
   Loader2,
+  Lock,
   Sparkles,
   Square,
   Trash2,
@@ -27,6 +28,7 @@ export const TaskFeed: React.FC = () => {
     refreshJobs,
     applyMetadataToStudio,
     sendImageToImg2Img,
+    lockSeed,
     showToast,
   } = useAppStore();
   const t = getT(lang);
@@ -59,7 +61,7 @@ export const TaskFeed: React.FC = () => {
       };
       reader.readAsDataURL(blob);
     } catch {
-      showToast('Failed to load image');
+      showToast(lang === 'zh-TW' ? '無法載入圖片至圖生圖' : 'Failed to load image');
     }
   };
 
@@ -71,8 +73,8 @@ export const TaskFeed: React.FC = () => {
           {(
             [
               { id: 'all', label: t.all },
-              { id: 'active', label: 'Running' },
-              { id: 'completed', label: 'Done' },
+              { id: 'active', label: t.statusRunning },
+              { id: 'completed', label: t.statusDone },
             ] as const
           ).map((pill) => (
             <button
@@ -130,22 +132,22 @@ export const TaskFeed: React.FC = () => {
                       )}
                       {job.status === 'queued' && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-gray-300">
-                          <Clock className="h-3 w-3" /> Queued
+                          <Clock className="h-3 w-3" /> {t.statusQueued}
                         </span>
                       )}
                       {job.status === 'completed' && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
-                          <CheckCircle2 className="h-3 w-3" /> Done
+                          <CheckCircle2 className="h-3 w-3" /> {t.statusDone}
                         </span>
                       )}
                       {job.status === 'failed' && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-red-300">
-                          <AlertCircle className="h-3 w-3" /> Failed
+                          <AlertCircle className="h-3 w-3" /> {t.statusFailed}
                         </span>
                       )}
                       {job.status === 'cancelled' && (
                         <span className="rounded-full bg-white/5 px-2 py-0.5 text-gray-400">
-                          Cancelled
+                          {t.statusCancelled}
                         </span>
                       )}
 
@@ -153,12 +155,12 @@ export const TaskFeed: React.FC = () => {
                         {job.backend}
                       </span>
                       <span className="text-gray-500 tabular-nums">
-                        {job.params.width}×{job.params.height} · {job.params.steps} steps
+                        {job.params.width}×{job.params.height} · {job.params.steps}
                       </span>
                     </div>
 
                     <p className="mt-1.5 line-clamp-2 text-xs text-gray-200">
-                      {job.params.prompt || '(Workflow / empty prompt)'}
+                      {job.params.prompt || `(${t.workflowMode})`}
                     </p>
                   </div>
 
@@ -175,7 +177,7 @@ export const TaskFeed: React.FC = () => {
                       <button
                         onClick={() => handleDeleteJob(job.id)}
                         className="rounded-lg p-1.5 text-gray-500 hover:bg-white/10 hover:text-red-400"
-                        title="Remove from list"
+                        title={t.deleteSelected}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -187,7 +189,7 @@ export const TaskFeed: React.FC = () => {
                 {isActive && (
                   <div className="mt-3 space-y-2.5">
                     <div className="flex items-center justify-between text-[11px] text-gray-400">
-                      <span>{job.statusMessage || 'Processing...'}</span>
+                      <span>{job.statusMessage || t.generating}</span>
                       <span className="font-mono tabular-nums">
                         {job.currentStep !== undefined && job.totalSteps
                           ? `${job.currentStep}/${job.totalSteps}`
@@ -205,7 +207,9 @@ export const TaskFeed: React.FC = () => {
                         <img
                           src={job.previewDataUrl}
                           alt="Live preview"
-                          className="mx-auto max-h-72 object-contain opacity-90"
+                          className={`mx-auto max-h-72 object-contain opacity-90 ${
+                            privacyBlur ? 'blur-lg' : ''
+                          }`}
                         />
                       </div>
                     )}
@@ -219,74 +223,94 @@ export const TaskFeed: React.FC = () => {
                   </div>
                 )}
 
-                {/* Generated Images Grid */}
+                {/* Generated Images Grid with Always-Visible Touch Action Bar */}
                 {job.images.length > 0 && (
                   <div
                     className={`mt-3 grid gap-2.5 ${
                       compactGrid
-                        ? 'grid-cols-3 sm:grid-cols-4'
+                        ? 'grid-cols-2 sm:grid-cols-3'
                         : job.images.length === 1
                           ? 'grid-cols-1 max-w-md'
-                          : 'grid-cols-2'
+                          : 'grid-cols-1 sm:grid-cols-2'
                     }`}
                   >
                     {job.images.map((img) => {
                       const imgUrl = withMediaToken(img.url) || img.url;
+                      const seedVal = img.seed ?? img.metadata?.seed;
                       return (
                         <div
                           key={img.id}
-                          onClick={() => setLightboxImg({ img, job })}
-                          className="group relative cursor-pointer overflow-hidden rounded-xl border border-white/10 bg-[#111214]"
+                          className="overflow-hidden rounded-xl border border-white/10 bg-[#111214]"
                         >
-                          <img
-                            src={imgUrl}
-                            alt={img.fileName}
-                            className={`w-full object-cover transition duration-200 group-hover:scale-[1.02] ${
-                              privacyBlur ? 'scale-110 blur-xl' : ''
-                            }`}
-                          />
-                          <div className="absolute inset-x-0 bottom-0 flex items-center justify-end gap-1.5 bg-gradient-to-t from-black/85 to-transparent p-2 opacity-0 transition group-hover:opacity-100">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                applyMetadataToStudio(
-                                  img.metadata || {
-                                    source: 'unknown',
-                                    prompt: job.params.prompt,
-                                    negativePrompt: job.params.negativePrompt,
-                                    steps: job.params.steps,
-                                    cfgScale: job.params.cfgScale,
-                                    sampler: job.params.sampler,
-                                    scheduler: job.params.scheduler,
-                                    seed: img.seed ?? job.params.seed,
-                                    width: job.params.width,
-                                    height: job.params.height,
-                                    checkpoint: job.params.checkpoint,
-                                  }
-                                );
-                              }}
-                              className="rounded-full bg-th-gradient px-2.5 py-1 text-[10px] font-semibold text-white"
-                            >
-                              {t.remix}
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleImg2Img(img.url);
-                              }}
-                              className="rounded-full bg-black/70 p-1.5 text-gray-200 hover:text-white"
-                              title={t.sendImg2Img}
-                            >
-                              <ImageIcon className="h-3.5 w-3.5" />
-                            </button>
+                          <div
+                            onClick={() => setLightboxImg({ img, job })}
+                            className="cursor-pointer overflow-hidden"
+                          >
+                            <img
+                              src={imgUrl}
+                              alt={img.fileName}
+                              className={`block w-full object-cover transition duration-200 hover:scale-[1.02] ${
+                                privacyBlur ? 'scale-110 blur-xl' : ''
+                              }`}
+                            />
+                          </div>
+
+                          {/* Always-visible compact touch bar (no hover required on mobile!) */}
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-white/[0.06] bg-[#16171B] px-2 py-1.5">
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={() =>
+                                  applyMetadataToStudio(
+                                    img.metadata || {
+                                      source: 'unknown',
+                                      prompt: job.params.prompt,
+                                      negativePrompt: job.params.negativePrompt,
+                                      steps: job.params.steps,
+                                      cfgScale: job.params.cfgScale,
+                                      sampler: job.params.sampler,
+                                      scheduler: job.params.scheduler,
+                                      seed: seedVal ?? job.params.seed,
+                                      width: job.params.width,
+                                      height: job.params.height,
+                                      checkpoint: job.params.checkpoint,
+                                    }
+                                  )
+                                }
+                                className="flex items-center gap-1 rounded-lg bg-th-gradient px-2.5 py-1 text-[10px] font-semibold text-white active:scale-95"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                <span>{t.remix}</span>
+                              </button>
+
+                              <button
+                                onClick={() => void handleImg2Img(img.url)}
+                                className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#22242A] px-2 py-1 text-[10px] font-medium text-gray-200 hover:bg-[#2B2E36]"
+                                title={t.sendImg2Img}
+                              >
+                                <ImageIcon className="h-3 w-3 text-th-teal" />
+                                {!compactGrid && <span>{t.sendImg2Img}</span>}
+                              </button>
+
+                              {typeof seedVal === 'number' && seedVal >= 0 && (
+                                <button
+                                  onClick={() => lockSeed(seedVal)}
+                                  className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#22242A] px-2 py-1 font-mono text-[10px] text-gray-300 hover:border-th-accent/60 hover:text-th-orange"
+                                  title={`${t.lockSeed}: ${seedVal}`}
+                                >
+                                  <Lock className="h-3 w-3 text-th-orange" />
+                                  {!compactGrid && <span className="tabular-nums">{seedVal}</span>}
+                                </button>
+                              )}
+                            </div>
+
                             <a
                               href={imgUrl}
                               download={img.fileName}
-                              onClick={(e) => e.stopPropagation()}
-                              className="rounded-full bg-black/70 p-1.5 text-gray-200 hover:text-white"
+                              className="flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[10px] font-medium text-white hover:bg-white/20"
                               title={t.download}
                             >
-                              <Download className="h-3.5 w-3.5" />
+                              <Download className="h-3 w-3" />
+                              {!compactGrid && <span>{t.download}</span>}
                             </a>
                           </div>
                         </div>

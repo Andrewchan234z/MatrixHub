@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import { FileJson, Play, Plus, Trash2, Upload, Workflow, X } from 'lucide-react';
 import { api } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
+import { getT } from '../i18n/translations';
 
 export const WorkflowsPage: React.FC = () => {
-  const { workflows, updateStudio, setPage, refreshWorkflowsAndPresets, showToast } = useAppStore();
+  const { lang, workflows, updateStudio, setPage, refreshWorkflowsAndPresets, showToast } = useAppStore();
+  const t = getT(lang);
 
   const [importOpen, setImportOpen] = useState(false);
   const [name, setName] = useState('');
@@ -50,11 +52,8 @@ export const WorkflowsPage: React.FC = () => {
     <div className="mx-auto max-w-[1400px] px-3 py-4 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-white">ComfyUI Workflows</h1>
-          <p className="mt-0.5 text-xs text-gray-400">
-            Import ComfyUI API-format workflows — MatrixHub automatically extracts prompts, seeds,
-            and sliders into a phone-friendly Studio form.
-          </p>
+          <h1 className="text-xl font-bold text-white">{t.workflowsTitle}</h1>
+          <p className="mt-0.5 text-xs text-gray-400">{t.workflowsSubtitle}</p>
         </div>
 
         <button
@@ -62,7 +61,7 @@ export const WorkflowsPage: React.FC = () => {
           className="flex items-center gap-1.5 rounded-full bg-th-gradient px-4 py-2 text-xs font-semibold text-white shadow-lg hover:bg-th-gradient-hover"
         >
           <Plus className="h-3.5 w-3.5" />
-          <span>Import Workflow JSON</span>
+          <span>{t.importWorkflow}</span>
         </button>
       </div>
 
@@ -81,7 +80,7 @@ export const WorkflowsPage: React.FC = () => {
                   <div>
                     <h2 className="text-sm font-semibold text-white">{wf.name}</h2>
                     <div className="text-[11px] text-gray-500">
-                      {Object.keys(wf.graph).length} nodes · {wf.fields.length} editable inputs
+                      {t.nodesCount(Object.keys(wf.graph).length, wf.fields.length)}
                     </div>
                   </div>
                 </div>

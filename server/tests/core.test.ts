@@ -9,6 +9,18 @@ import { buildComfyUiGraph, extractWorkflowFields } from '../src/backends/comfyu
 import { scanStabilityMatrixModels } from '../src/scanner/models.js';
 import { LibraryWatcher } from '../src/scanner/watcher.js';
 import { TagIndex } from '../src/scanner/tags.js';
+import {
+  buildCmInfoJson,
+  mapCivitaiTypeToFolder,
+  normalizeDirectDownloadUrl,
+} from '../src/browser/civitai.js';
+import {
+  buildCivArchiveDetailDataPath,
+  inferCivArchiveFolder,
+} from '../src/browser/civarchive.js';
+import { inferHfFileFolder } from '../src/browser/huggingface.js';
+import { normalizeOpenModelDbCatalog } from '../src/browser/openmodeldb.js';
+import { runBuiltinPromptReviser } from '../src/llm/promptReviser.js';
 import { createServer } from '../src/app.js';
 
 describe('A1111 / Forge / Civitai parameter parser', () => {
@@ -163,6 +175,37 @@ describe('ComfyUI dynamic graph builder & workflow field extractor', () => {
     expect(types).toContain('VAELoader');
     expect(types).not.toContain('CheckpointLoaderSimple');
   });
+
+  it('skips LoRAs with enabled: false while keeping enabled LoRAs', () => {
+    const { graph } = buildComfyUiGraph({
+      ...DEFAULT_STUDIO_PARAMS,
+      loras: [
+        {
+          id: 'l-on',
+          name: 'enabled_style.safetensors',
+          displayName: 'Enabled Style',
+          relativePath: 'enabled_style.safetensors',
+          weight: 0.8,
+          enabled: true,
+          triggerWords: [],
+        },
+        {
+          id: 'l-off',
+          name: 'paused_style.safetensors',
+          displayName: 'Paused Style',
+          relativePath: 'paused_style.safetensors',
+          weight: 1.0,
+          enabled: false,
+          triggerWords: [],
+        },
+      ],
+    });
+    const loraNodes = (
+      Object.values(graph) as Array<{ class_type: string; inputs?: { lora_name?: string } }>
+    ).filter((n) => n.class_type === 'LoraLoader');
+    expect(loraNodes).toHaveLength(1);
+    expect(loraNodes[0].inputs?.lora_name).toBe('enabled_style.safetensors');
+  });
 });
 
 describe('Danbooru / e621 TagIndex autocomplete', () => {
@@ -307,8 +350,213 @@ describe('Fastify Server Bridge API smoke tests', () => {
       // Missing JS assets must return 404 (never 200 text/html SPA fallback)
       const missingAsset = await app.inject({ method: 'GET', url: '/assets/nonexistent.js' });
       expect(missingAsset.statusCode).toBe(404);
+
+      // LLM status & dynamic prompt revise smoke test
+      const llmRes = await app.inject({
+        method: 'GET',
+        url: '/api/llm/status',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(llmRes.statusCode).toBe(200);
+      expect(llmRes.json()).toHaveProperty('provider');
+
+      const reviseRes = await app.inject({
+        method: 'POST',
+        url: '/api/prompt/revise',
+        headers: { Authorization: `Bearer ${token}` },
+        payload: {
+          prompt: '黑髮少女, 微笑, 夜景',
+          mode: 'enhance',
+          baseModel: 'Illustrious',
+          loraTriggerWords: ['custom_trigger'],
+        },
+      });
+      expect(reviseRes.statusCode).toBe(200);
+      expect(reviseRes.json().prompt).toContain('custom_trigger');
+
+      const dlRes = await app.inject({
+        method: 'GET',
+        url: '/api/browser/downloads',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(dlRes.statusCode).toBe(200);
+      expect(Array.isArray(dlRes.json().downloads)).toBe(true);
+
+      // Generic download rejects invalid URL schemes cleanly
+      const badDlRes = await app.inject({
+        method: 'POST',
+        url: '/api/browser/download-generic',
+        headers: { Authorization: `Bearer ${token}` },
+        payload: {
+          source: 'direct',
+          modelName: 'Invalid',
+          downloadUrl: 'file:///C:/secret.safetensors',
+          targetFolder: 'Lora',
+        },
+      });
+      expect(badDlRes.statusCode).toBe(400);
     } finally {
       await app.close();
     }
+  });
+});
+
+describe('Civitai Model Browser helpers', () => {
+  it('maps Civitai model types to Stability Matrix folders accurately', () => {
+    expect(mapCivitaiTypeToFolder('Checkpoint', 'Illustrious')).toEqual({
+      folder: 'StableDiffusion',
+      category: 'checkpoint',
+    });
+    expect(mapCivitaiTypeToFolder('Checkpoint', 'Anima')).toEqual({
+      folder: 'DiffusionModels',
+      category: 'diffusion_model',
+    });
+    expect(mapCivitaiTypeToFolder('LORA', 'Pony')).toEqual({
+      folder: 'Lora',
+      category: 'lora',
+    });
+    expect(mapCivitaiTypeToFolder('VAE', 'SDXL 1.0')).toEqual({
+      folder: 'VAE',
+      category: 'vae',
+    });
+  });
+
+  it('builds valid Stability Matrix .cm-info.json metadata', () => {
+    const cm = buildCmInfoJson(
+      {
+        id: 123,
+        name: 'Test Style LoRA',
+        type: 'LORA',
+        description: 'Great style',
+        nsfw: false,
+        tags: ['anime', 'style'],
+        creator: 'artist',
+        stats: { downloadCount: 1000, thumbsUpCount: 50 },
+        versions: [],
+      },
+      {
+        id: 456,
+        name: 'v1.0',
+        baseModel: 'Illustrious',
+        trainedWords: ['mystyle'],
+        downloadUrl: 'https://civitai.com/api/download/models/456',
+        fileName: 'test_style.safetensors',
+        sizeKb: 102400,
+        sha256: 'ABCDEF',
+        previewUrl: null,
+      },
+      'C:\\Data\\Models\\Lora\\test_style.preview.jpeg'
+    );
+    expect(cm.ModelId).toBe(123);
+    expect(cm.VersionId).toBe(456);
+    expect(cm.BaseModel).toBe('Illustrious');
+    expect(cm.TrainedWords).toEqual(['mystyle']);
+    expect(cm.ThumbnailImageUrl).toBe('C:\\Data\\Models\\Lora\\test_style.preview.jpeg');
+  });
+});
+
+describe('Prompt Revise Machine built-in dynamic engine', () => {
+  it('translates Chinese tags, adds Pony score tags, preserves trigger words, and deduplicates', () => {
+    const index = new TagIndex();
+    const res = runBuiltinPromptReviser(
+      {
+        prompt: '黑髮少女, 黑髮少女, 夜景, 微笑',
+        mode: 'enhance',
+        baseModel: 'Pony',
+        loraTriggerWords: ['my_lora_trigger'],
+      },
+      index
+    );
+    expect(res.engine).toBe('builtin');
+    expect(res.prompt).toContain('score_9');
+    expect(res.prompt).toContain('black hair');
+    expect(res.prompt).toContain('1girl');
+    expect(res.prompt).toContain('night');
+    expect(res.prompt).toContain('my_lora_trigger');
+    expect(res.prompt.match(/black hair/gi)?.length).toBe(1);
+    expect(res.negativePrompt).toContain('score_1');
+  });
+
+  it('produces dynamic creative variations when called repeatedly with empty input', () => {
+    const index = new TagIndex();
+    const outputs = new Set<string>();
+    for (let i = 0; i < 6; i++) {
+      outputs.add(
+        runBuiltinPromptReviser(
+          { prompt: '', mode: 'creative', baseModel: 'Illustrious' },
+          index
+        ).prompt
+      );
+    }
+    expect(outputs.size).toBeGreaterThan(1);
+  });
+});
+
+describe('Multi-platform Model Browser helpers (CivArchive, HF, OpenModelDB, Direct URL)', () => {
+  it('rewrites CivArchive URLs matching Next.js data routes', () => {
+    expect(buildCivArchiveDetailDataPath('/tensorart/models/62069984/versions/9988')).toBe(
+      '/models/62069984.json?modelVersionId=9988&platform=tensorart'
+    );
+    expect(buildCivArchiveDetailDataPath('https://civarchive.com/tensorart/models/12345')).toBe(
+      '/models/12345.json?platform=tensorart'
+    );
+    expect(buildCivArchiveDetailDataPath('/models/4567/my-cool-lora?modelVersionId=88')).toBe(
+      '/models/4567.json?modelVersionId=88'
+    );
+    expect(buildCivArchiveDetailDataPath('/sha256/abcdef123456')).toBe('/sha256/abcdef123456.json');
+  });
+
+  it('infers Stability Matrix target folders accurately across CivArchive and Hugging Face', () => {
+    expect(inferCivArchiveFolder('Checkpoint', 'Anima')).toBe('DiffusionModels');
+    expect(inferCivArchiveFolder('Checkpoint', 'Illustrious')).toBe('StableDiffusion');
+    expect(inferCivArchiveFolder('LORA', 'Anima')).toBe('Lora');
+    expect(inferCivArchiveFolder('VAE', 'SDXL')).toBe('VAE');
+
+    expect(inferHfFileFolder('split_files/text_encoders/qwen_3_06b_base.safetensors', 'org/anima')).toBe(
+      'TextEncoders'
+    );
+    expect(inferHfFileFolder('anima_baseV10.safetensors', 'org/anima')).toBe('DiffusionModels');
+    expect(inferHfFileFolder('my_style_lora.safetensors', 'org/repo')).toBe('Lora');
+    expect(inferHfFileFolder('qwen_image_vae.safetensors', 'org/repo')).toBe('VAE');
+    expect(inferHfFileFolder('4x-UltraSharp.pth', 'Kim2091/UltraSharp')).toBe('ESRGAN');
+  });
+
+  it('normalizes Hugging Face blob URLs to resolve URLs and rejects non-HTTP schemes', () => {
+    expect(
+      normalizeDirectDownloadUrl(
+        'https://huggingface.co/owner/repo/blob/main/weights/model.safetensors'
+      )
+    ).toBe('https://huggingface.co/owner/repo/resolve/main/weights/model.safetensors');
+    expect(() => normalizeDirectDownloadUrl('file:///C:/Windows/System32/config')).toThrow();
+    expect(() => normalizeDirectDownloadUrl('not-a-url')).toThrow();
+  });
+
+  it('normalizes OpenModelDB catalog entries with relative thumbnails and array authors', () => {
+    const items = normalizeOpenModelDbCatalog({
+      '4x-ultrasharp': {
+        name: '4x-UltraSharp',
+        author: ['Kim2091', 'Community'],
+        architecture: 'ESRGAN',
+        scale: 4,
+        date: '2024-01-01',
+        tags: ['anime', 'photo'],
+        thumbnail: { thumbnail: '/thumbs/small/abc.jpg' },
+        resources: [
+          {
+            type: 'pth',
+            size: 67000000,
+            urls: [
+              'https://openmodeldb.info/models/4x-ultrasharp',
+              'https://huggingface.co/Kim2091/UltraSharp/resolve/main/4x-UltraSharp.pth',
+            ],
+          },
+        ],
+      },
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0].author).toBe('Kim2091, Community');
+    expect(items[0].thumbnailUrl).toBe('https://openmodeldb.info/thumbs/small/abc.jpg');
+    expect(items[0].downloads[0].fileName).toBe('4x-UltraSharp.pth');
+    expect(items[0].downloads[0].url).toContain('/resolve/main/4x-UltraSharp.pth');
   });
 });

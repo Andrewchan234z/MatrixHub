@@ -15,6 +15,7 @@ import { api, withMediaToken } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
 import { getT } from '../i18n/translations';
 import { ModelCard, formatBytes } from '../components/models/ModelCard';
+import { OnlineModelBrowser } from '../components/models/OnlineModelBrowser';
 
 export const ModelsPage: React.FC = () => {
   const {
@@ -32,6 +33,7 @@ export const ModelsPage: React.FC = () => {
   } = useAppStore();
 
   const t = getT(lang);
+  const [pageTab, setPageTab] = useState<'local' | 'browser'>('local');
   const [category, setCategory] = useState<'all' | ModelCategory>('all');
   const [baseFilter, setBaseFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'recent' | 'name' | 'size' | 'favorites'>('recent');
@@ -105,7 +107,7 @@ export const ModelsPage: React.FC = () => {
   const categoryTabs: Array<{ id: 'all' | ModelCategory; label: string }> = [
     { id: 'all', label: t.all },
     { id: 'checkpoint', label: t.checkpoints },
-    { id: 'diffusion_model', label: 'Diffusion / UNET' },
+    { id: 'diffusion_model', label: t.diffusionUnet },
     { id: 'lora', label: t.loras },
     { id: 'vae', label: t.vaes },
     { id: 'controlnet', label: t.controlnets },
@@ -115,31 +117,55 @@ export const ModelsPage: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-[1600px] px-3 py-4 sm:px-5">
-      {/* Page Header */}
+      {/* Page Header with Local Models | Civitai Browser Switch */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <h1 className="text-xl font-bold tracking-tight text-white">{t.navModels}</h1>
-          <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium text-gray-300 tabular-nums">
-            {filtered.length}
-          </span>
-          {isDemoCatalog && (
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center rounded-full border border-white/10 bg-[#1B1C20] p-1">
+            <button
+              onClick={() => setPageTab('local')}
+              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
+                pageTab === 'local' ? 'bg-white text-[#111214]' : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              {t.localModelsTab} ({models.length})
+            </button>
+            <button
+              onClick={() => setPageTab('browser')}
+              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
+                pageTab === 'browser'
+                  ? 'bg-th-gradient text-white shadow'
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              {t.onlineBrowserTab}
+            </button>
+          </div>
+          {pageTab === 'local' && isDemoCatalog && (
             <span className="rounded-full border border-th-gold/40 bg-th-gold/10 px-2.5 py-0.5 text-[11px] font-medium text-th-gold">
-              Demo Catalog · Configure Stability Matrix path in Settings
+              {t.demoCatalogBanner}
             </span>
           )}
         </div>
 
-        <button
-          onClick={handleRescan}
-          disabled={rescanning}
-          className="flex items-center gap-1.5 rounded-full border border-white/10 bg-[#1D1E23] px-3.5 py-1.5 text-xs font-medium text-gray-200 transition hover:border-white/25 hover:bg-[#262830] disabled:opacity-50"
-        >
-          <FolderSync className={`h-3.5 w-3.5 text-th-teal ${rescanning ? 'animate-spin' : ''}`} />
-          <span>{t.rescan}</span>
-        </button>
+        {pageTab === 'local' && (
+          <button
+            onClick={handleRescan}
+            disabled={rescanning}
+            className="flex items-center gap-1.5 rounded-full border border-white/10 bg-[#1D1E23] px-3.5 py-1.5 text-xs font-medium text-gray-200 transition hover:border-white/25 hover:bg-[#262830] disabled:opacity-50"
+          >
+            <FolderSync className={`h-3.5 w-3.5 text-th-teal ${rescanning ? 'animate-spin' : ''}`} />
+            <span>{t.rescan}</span>
+          </button>
+        )}
       </div>
 
-      {/* Filter Toolbar */}
+      {pageTab === 'browser' ? (
+        <div className="mt-4">
+          <OnlineModelBrowser />
+        </div>
+      ) : (
+        <>
+          {/* Filter Toolbar */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         {/* Category Pills (Active = crisp inverted white pill) */}
         <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -179,7 +205,7 @@ export const ModelsPage: React.FC = () => {
             onChange={(e) => setBaseFilter(e.target.value)}
             className="h-8 rounded-lg border border-white/10 bg-[#1B1C20] px-2.5 text-xs text-gray-200 outline-none focus:border-white/25"
           >
-            <option value="all">Base: All</option>
+            <option value="all">{t.baseAll}</option>
             {baseModels.map((bm) => (
               <option key={bm} value={bm}>
                 {bm}
@@ -192,10 +218,10 @@ export const ModelsPage: React.FC = () => {
             onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
             className="h-8 rounded-lg border border-white/10 bg-[#1B1C20] px-2.5 text-xs text-gray-200 outline-none focus:border-white/25"
           >
-            <option value="recent">Sort: Recent</option>
-            <option value="favorites">Sort: Favorites</option>
-            <option value="name">Sort: Name</option>
-            <option value="size">Sort: Size</option>
+            <option value="recent">{t.sortRecent}</option>
+            <option value="favorites">{t.sortFavorites}</option>
+            <option value="name">{t.sortName}</option>
+            <option value="size">{t.sortSize}</option>
           </select>
         </div>
       </div>
@@ -203,10 +229,8 @@ export const ModelsPage: React.FC = () => {
       {/* Responsive Model Grid (2 cols mobile, 4-5 cols desktop) */}
       {filtered.length === 0 ? (
         <div className="mt-16 flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-[#18191D] py-16 text-center">
-          <p className="text-sm font-medium text-gray-300">No matching local models found</p>
-          <p className="mt-1 text-xs text-gray-500">
-            Try clearing your search filter or check your Stability Matrix Data folder in Settings.
-          </p>
+          <p className="text-sm font-medium text-gray-300">{t.noModelsFound}</p>
+          <p className="mt-1 text-xs text-gray-500">{t.noModelsHint}</p>
         </div>
       ) : (
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
@@ -220,6 +244,8 @@ export const ModelsPage: React.FC = () => {
             />
           ))}
         </div>
+      )}
+        </>
       )}
 
       {/* Model Detail Drawer / Modal */}

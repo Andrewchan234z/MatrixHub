@@ -5,6 +5,7 @@ import {
   type GenerationJob,
   type LocalModel,
   type LoraSelection,
+  type ModelDownloadTask,
   type ParsedGenerationMetadata,
   type SavedWorkflow,
   type ServerWsEvent,
@@ -37,6 +38,7 @@ interface AppState {
   systemStatus: SystemStatus | null;
   models: LocalModel[];
   isDemoCatalog: boolean;
+  downloads: ModelDownloadTask[];
   gallery: GalleryItem[];
   galleryTotal: number;
   gallerySources: string[];
@@ -77,8 +79,10 @@ interface AppState {
   resetStudio: () => void;
   selectCheckpoint: (model: LocalModel, openStudio?: boolean) => void;
   addLora: (model: LocalModel, openStudio?: boolean) => void;
+  toggleLoraEnabled: (id: string) => void;
   updateLoraWeight: (id: string, weight: number) => void;
   removeLora: (id: string) => void;
+  lockSeed: (seed: number) => void;
   injectTriggerWord: (word: string) => void;
   applyMetadataToStudio: (meta: ParsedGenerationMetadata) => void;
   sendImageToImg2Img: (dataUrl: string) => void;
@@ -106,6 +110,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   systemStatus: null,
   models: [],
   isDemoCatalog: false,
+  downloads: [],
   gallery: [],
   galleryTotal: 0,
   gallerySources: [],
@@ -231,6 +236,26 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
+    if (ev.type === 'download:updated') {
+      set((s) => {
+        const exists = s.downloads.some((d) => d.id === ev.download.id);
+        const nextDownloads = exists
+          ? s.downloads.map((d) => (d.id === ev.download.id ? ev.download : d))
+          : [ev.download, ...s.downloads];
+        return { downloads: nextDownloads.slice(0, 20) };
+      });
+      if (ev.download.status === 'completed') {
+        get().showToast(
+          get().lang === 'zh-TW'
+            ? `已下載完成：${ev.download.fileName}`
+            : `Downloaded: ${ev.download.fileName}`
+        );
+      } else if (ev.download.status === 'failed') {
+        get().showToast(ev.download.error || 'Download failed');
+      }
+      return;
+    }
+
     if (ev.type === 'job:created') {
       set((s) => ({
         jobs: [ev.job, ...s.jobs.filter((j) => j.id !== ev.job.id)],
@@ -327,6 +352,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       displayName: model.displayName,
       relativePath: model.relativePath,
       weight: 0.8,
+      enabled: true,
       triggerWords: model.triggerWords,
       previewUrl: model.previewUrl,
       baseModel: model.baseModel,
@@ -337,6 +363,27 @@ export const useAppStore = create<AppState>((set, get) => ({
       mobileStudioTab: openStudio ? 'workspace' : s.mobileStudioTab,
     }));
     get().showToast(`Added LoRA: ${model.displayName}`);
+  },
+
+  toggleLoraEnabled: (id) =>
+    set((s) => ({
+      studio: {
+        ...s.studio,
+        loras: s.studio.loras.map((l) =>
+          l.id === id ? { ...l, enabled: l.enabled === false ? true : false } : l
+        ),
+      },
+    })),
+
+  lockSeed: (seed) => {
+    if (!Number.isFinite(seed) || seed < 0) return;
+    set((s) => ({
+      studio: { ...s.studio, seed: Math.floor(seed), seedLocked: true },
+    }));
+    const lang = get().lang;
+    get().showToast(
+      lang === 'zh-TW' ? `已鎖定種子：${Math.floor(seed)}` : `Seed locked: ${Math.floor(seed)}`
+    );
   },
 
   updateLoraWeight: (id, weight) =>

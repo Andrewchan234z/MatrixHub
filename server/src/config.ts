@@ -34,6 +34,18 @@ export const DEFAULT_CONFIG: AppConfig = {
   remote: {
     publicBaseUrl: process.env.PUBLIC_BASE_URL || '',
   },
+  civitai: {
+    apiKey: process.env.CIVITAI_API_KEY || '',
+  },
+  huggingface: {
+    token: process.env.HF_TOKEN || '',
+  },
+  llm: {
+    provider: 'auto',
+    ollamaUrl: process.env.OLLAMA_URL || 'http://127.0.0.1:11434',
+    lmStudioUrl: process.env.LM_STUDIO_URL || 'http://127.0.0.1:1234',
+    model: '',
+  },
   defaultLanguage: 'en',
 };
 
@@ -184,6 +196,18 @@ export class ConfigStore {
       },
       auth: { ...DEFAULT_CONFIG.auth, ...loaded.auth },
       remote: { ...DEFAULT_CONFIG.remote, ...loaded.remote },
+      civitai: {
+        apiKey: loaded.civitai?.apiKey ?? DEFAULT_CONFIG.civitai?.apiKey ?? '',
+      },
+      huggingface: {
+        token: loaded.huggingface?.token ?? DEFAULT_CONFIG.huggingface?.token ?? '',
+      },
+      llm: {
+        provider: loaded.llm?.provider ?? DEFAULT_CONFIG.llm?.provider ?? 'auto',
+        ollamaUrl: loaded.llm?.ollamaUrl ?? DEFAULT_CONFIG.llm?.ollamaUrl ?? 'http://127.0.0.1:11434',
+        lmStudioUrl: loaded.llm?.lmStudioUrl ?? DEFAULT_CONFIG.llm?.lmStudioUrl ?? 'http://127.0.0.1:1234',
+        model: loaded.llm?.model ?? DEFAULT_CONFIG.llm?.model ?? '',
+      },
     };
 
     if (!merged.stabilityMatrixDataDir) {
@@ -206,6 +230,18 @@ export class ConfigStore {
       },
       auth: { ...this.config.auth, ...patch.auth },
       remote: { ...this.config.remote, ...patch.remote },
+      civitai: {
+        apiKey: patch.civitai?.apiKey ?? this.config.civitai?.apiKey ?? '',
+      },
+      huggingface: {
+        token: patch.huggingface?.token ?? this.config.huggingface?.token ?? '',
+      },
+      llm: {
+        provider: patch.llm?.provider ?? this.config.llm?.provider ?? 'auto',
+        ollamaUrl: patch.llm?.ollamaUrl ?? this.config.llm?.ollamaUrl ?? 'http://127.0.0.1:11434',
+        lmStudioUrl: patch.llm?.lmStudioUrl ?? this.config.llm?.lmStudioUrl ?? 'http://127.0.0.1:1234',
+        model: patch.llm?.model ?? this.config.llm?.model ?? '',
+      },
     };
     this.save();
     return this.get();

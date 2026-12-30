@@ -1,10 +1,23 @@
 import type {
   AppConfig,
+  CivArchiveModelDetails,
+  CivArchivePlatform,
+  CivArchiveSearchResponse,
+  CivitaiModelResult,
+  CivitaiModelVersion,
   GalleryItem,
   GenerationJob,
+  GenericDownloadRequest,
+  HuggingFaceRepoFile,
+  HuggingFaceRepoItem,
+  LlmStatus,
   LocalModel,
   ModelCategory,
+  ModelDownloadTask,
+  OpenModelDbItem,
   PairedDevice,
+  PromptReviseRequest,
+  PromptReviseResult,
   SavedWorkflow,
   StudioParams,
   StudioPreset,
@@ -158,6 +171,18 @@ export const api = {
   toggleGalleryFavorite: (id: string) =>
     request<{ id: string; favorite: boolean }>(`/api/gallery/${id}/favorite`, { method: 'POST' }),
 
+  batchFavoriteGallery: (ids: string[], favorite: boolean) =>
+    request<{ ok: boolean; updated: number }>('/api/gallery/batch-favorite', {
+      method: 'POST',
+      body: JSON.stringify({ ids, favorite }),
+    }),
+
+  batchDeleteGallery: (ids: string[]) =>
+    request<{ ok: boolean; deleted: number }>('/api/gallery/batch-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
+
   deleteGalleryItem: (id: string) =>
     request<{ ok: boolean }>(`/api/gallery/${id}`, { method: 'DELETE' }),
 
@@ -201,4 +226,135 @@ export const api = {
 
   deletePreset: (id: string) =>
     request<{ ok: boolean }>(`/api/presets/${id}`, { method: 'DELETE' }),
+
+  // Civitai Model Browser & Downloader
+  searchCivitai: (params: {
+    query?: string;
+    type?: string;
+    baseModel?: string;
+    sort?: 'Most Downloaded' | 'Highest Rated' | 'Newest';
+    nsfw?: boolean;
+    limit?: number;
+    cursor?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.query) qs.set('query', params.query);
+    if (params.type && params.type !== 'All') qs.set('type', params.type);
+    if (params.baseModel && params.baseModel !== 'All') qs.set('baseModel', params.baseModel);
+    if (params.sort) qs.set('sort', params.sort);
+    if (params.nsfw) qs.set('nsfw', 'true');
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.cursor) qs.set('cursor', params.cursor);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{ items: CivitaiModelResult[]; nextCursor?: string }>(
+      `/api/browser/civitai${suffix}`
+    );
+  },
+
+  listDownloads: () => request<{ downloads: ModelDownloadTask[] }>('/api/browser/downloads'),
+
+  startDownload: (model: CivitaiModelResult, version: CivitaiModelVersion) =>
+    request<{ download: ModelDownloadTask }>('/api/browser/download', {
+      method: 'POST',
+      body: JSON.stringify({ model, version }),
+    }),
+
+  cancelDownload: (id: string) =>
+    request<{ ok: boolean }>(`/api/browser/downloads/${id}/cancel`, { method: 'POST' }),
+
+  // CivArchive (Multi-Platform including TensorArt)
+  searchCivArchive: (params: {
+    q?: string;
+    platform?: CivArchivePlatform;
+    sort?: 'newest' | 'oldest' | 'top' | 'relevance' | 'deleted_newest' | 'deleted_oldest';
+    rating?: 'all' | 'explicit' | 'safe';
+    platformStatus?: 'all' | 'available' | 'deleted';
+    kind?: 'all' | 'version' | 'user' | 'file' | 'model' | 'article';
+    period?: 'week' | 'month' | 'quarter' | 'half' | 'year' | 'all';
+    type?: string;
+    baseModel?: string;
+    page?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set('q', params.q);
+    if (params.platform) qs.set('platform', params.platform);
+    if (params.sort) qs.set('sort', params.sort);
+    if (params.rating) qs.set('rating', params.rating);
+    if (params.platformStatus) qs.set('platformStatus', params.platformStatus);
+    if (params.kind) qs.set('kind', params.kind);
+    if (params.period) qs.set('period', params.period);
+    if (params.type && params.type !== 'all' && params.type !== 'All') qs.set('type', params.type);
+    if (params.baseModel && params.baseModel !== 'all' && params.baseModel !== 'All') {
+      qs.set('baseModel', params.baseModel);
+    }
+    if (params.page && params.page > 1) qs.set('page', String(params.page));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<CivArchiveSearchResponse>(`/api/browser/civarchive${suffix}`);
+  },
+
+  getCivArchiveDetails: (url: string) =>
+    request<CivArchiveModelDetails>(
+      `/api/browser/civarchive/details?url=${encodeURIComponent(url)}`
+    ),
+
+  // Hugging Face Hub
+  searchHuggingFace: (params: {
+    q?: string;
+    filter?: string;
+    sort?: 'downloads' | 'likes' | 'lastModified';
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set('q', params.q);
+    if (params.filter && params.filter !== 'all') qs.set('filter', params.filter);
+    if (params.sort) qs.set('sort', params.sort);
+    if (params.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{ items: HuggingFaceRepoItem[] }>(`/api/browser/huggingface${suffix}`);
+  },
+
+  getHuggingFaceFiles: (repoId: string) =>
+    request<{ repoId: string; files: HuggingFaceRepoFile[] }>(
+      `/api/browser/huggingface/files?repoId=${encodeURIComponent(repoId)}`
+    ),
+
+  // OpenModelDB
+  searchOpenModelDb: (params: {
+    q?: string;
+    scale?: string;
+    arch?: string;
+    page?: number;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set('q', params.q);
+    if (params.scale && params.scale !== 'all') qs.set('scale', params.scale);
+    if (params.arch && params.arch !== 'all') qs.set('arch', params.arch);
+    if (params.page && params.page > 1) qs.set('page', String(params.page));
+    if (params.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{
+      items: OpenModelDbItem[];
+      total: number;
+      page: number;
+      totalPages: number;
+      architectures: string[];
+    }>(`/api/browser/openmodeldb${suffix}`);
+  },
+
+  // Generic / Direct URL Download
+  startGenericDownload: (payload: GenericDownloadRequest) =>
+    request<{ download: ModelDownloadTask }>('/api/browser/download-generic', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Local LLM Prompt Revise Machine
+  getLlmStatus: () => request<LlmStatus>('/api/llm/status'),
+
+  revisePrompt: (payload: PromptReviseRequest) =>
+    request<PromptReviseResult>('/api/prompt/revise', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

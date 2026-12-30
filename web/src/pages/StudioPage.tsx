@@ -7,6 +7,8 @@ import {
   Dices,
   Lock,
   LockOpen,
+  Maximize2,
+  Minus,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -31,6 +33,7 @@ import {
   PromptTagAutocomplete,
   adjustLastTagWeight,
 } from '../components/studio/PromptTagAutocomplete';
+import { PromptReviseModal } from '../components/studio/PromptReviseModal';
 
 const ASPECT_PRESETS: Array<{ id: AspectPreset; w: number; h: number; labelKey: 'portrait' | 'landscape' | 'square' | 'custom' }> = [
   { id: 'portrait', w: 768, h: 1152, labelKey: 'portrait' },
@@ -77,6 +80,7 @@ export const StudioPage: React.FC = () => {
     resetStudio,
     selectCheckpoint,
     addLora,
+    toggleLoraEnabled,
     updateLoraWeight,
     removeLora,
     injectTriggerWord,
@@ -98,6 +102,9 @@ export const StudioPage: React.FC = () => {
   const [pasteText, setPasteText] = useState('');
   const [presetsModalOpen, setPresetsModalOpen] = useState(false);
   const [newPresetName, setNewPresetName] = useState('');
+  const [expandedPromptTarget, setExpandedPromptTarget] = useState<'positive' | 'negative' | null>(null);
+  const [reviseOpen, setReviseOpen] = useState(false);
+  const [reviseBusy, setReviseBusy] = useState(false);
 
   const activeCheckpoint = useMemo(
     () =>
@@ -185,18 +192,61 @@ export const StudioPage: React.FC = () => {
     showToast('Saved Studio preset');
   };
 
-  // ---- Reusable Prompt Composer Card (shown top of Right Pane on Desktop, top of Workspace on Mobile) ----
+  const activeLoraTriggers = useMemo(
+    () =>
+      studio.loras
+        .filter((l) => l.enabled !== false)
+        .flatMap((l) => l.triggerWords || [])
+        .filter(Boolean),
+    [studio.loras]
+  );
+
+  const handleDynamicDice = async () => {
+    setReviseBusy(true);
+    try {
+      const res = await api.revisePrompt({
+        prompt: studio.prompt,
+        negativePrompt: studio.negativePrompt,
+        mode: 'creative',
+        baseModel: activeCheckpoint?.baseModel,
+        loraTriggerWords: activeLoraTriggers,
+        lang,
+      });
+      updateStudio({ prompt: res.prompt });
+      showToast(`${res.engine.toUpperCase()} · ${t.reviseCreative}`);
+    } catch {
+      const pick = RANDOM_PROMPTS[Math.floor(Math.random() * RANDOM_PROMPTS.length)];
+      updateStudio({ prompt: pick });
+    } finally {
+      setReviseBusy(false);
+    }
+  };
+
+  // ---- Reusable Prompt Composer Card (auto-growing + negative autocomplete + full-screen editor) ----
+  const posRows = Math.min(8, Math.max(3, studio.prompt.split('\n').length + Math.floor(studio.prompt.length / 80)));
+  const negRows = Math.min(6, Math.max(2, studio.negativePrompt.split('\n').length + Math.floor(studio.negativePrompt.length / 90)));
+
   const promptComposer = (
     <div className="rounded-2xl border border-white/[0.08] bg-[#18191D] p-3.5">
-      <textarea
-        rows={3}
-        value={studio.prompt}
-        onChange={(e) => updateStudio({ prompt: e.target.value })}
-        placeholder={t.promptPlaceholder}
-        className="w-full resize-none bg-transparent text-sm leading-relaxed text-white placeholder-gray-500 outline-none"
-      />
+      <div className="flex items-start gap-1.5">
+        <textarea
+          rows={posRows}
+          value={studio.prompt}
+          onChange={(e) => updateStudio({ prompt: e.target.value })}
+          placeholder={t.promptPlaceholder}
+          className="max-h-48 w-full resize-none bg-transparent text-sm leading-relaxed text-white placeholder-gray-500 outline-none"
+        />
+        <button
+          type="button"
+          onClick={() => setExpandedPromptTarget('positive')}
+          className="shrink-0 rounded-lg p-1.5 text-gray-500 hover:bg-white/10 hover:text-white"
+          title={t.expandPrompt}
+        >
+          <Maximize2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
 
-      {/* Local Stability Matrix 221k Danbooru/e621 Tag Autocomplete */}
+      {/* Local Stability Matrix 85k Danbooru/e621 Tag Autocomplete */}
       <PromptTagAutocomplete
         value={studio.prompt}
         onSelectTag={(nextPrompt) => updateStudio({ prompt: nextPrompt })}
@@ -206,19 +256,33 @@ export const StudioPage: React.FC = () => {
         <div className="mt-2 border-t border-white/[0.08] pt-2">
           <div className="flex items-center justify-between text-[11px] text-gray-400">
             <span className="font-medium text-gray-300">{t.negativePrompt}</span>
-            <button
-              onClick={() => updateStudio({ negativePrompt: '' })}
-              className="text-gray-500 hover:text-gray-200"
-            >
-              Clear
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setExpandedPromptTarget('negative')}
+                className="text-gray-500 hover:text-gray-200"
+                title={t.expandPrompt}
+              >
+                <Maximize2 className="h-3 w-3" />
+              </button>
+              <button
+                onClick={() => updateStudio({ negativePrompt: '' })}
+                className="text-gray-500 hover:text-gray-200"
+              >
+                {t.clear}
+              </button>
+            </div>
           </div>
           <textarea
-            rows={2}
+            rows={negRows}
             value={studio.negativePrompt}
             onChange={(e) => updateStudio({ negativePrompt: e.target.value })}
             placeholder={t.negativePlaceholder}
-            className="mt-1 w-full resize-none bg-transparent text-xs leading-relaxed text-gray-300 placeholder-gray-600 outline-none"
+            className="mt-1 max-h-36 w-full resize-none bg-transparent text-xs leading-relaxed text-gray-300 placeholder-gray-600 outline-none"
+          />
+          <PromptTagAutocomplete
+            value={studio.negativePrompt}
+            onSelectTag={(nextNeg) => updateStudio({ negativePrompt: nextNeg })}
           />
         </div>
       )}
@@ -238,27 +302,21 @@ export const StudioPage: React.FC = () => {
           </button>
 
           <button
-            onClick={() => {
-              const pick = RANDOM_PROMPTS[Math.floor(Math.random() * RANDOM_PROMPTS.length)];
-              updateStudio({ prompt: pick });
-            }}
-            className="rounded-lg border border-white/10 bg-[#22242A] p-1.5 text-gray-400 hover:text-white"
-            title="Random Prompt"
+            onClick={() => void handleDynamicDice()}
+            disabled={reviseBusy}
+            className="rounded-lg border border-white/10 bg-[#22242A] p-1.5 text-gray-400 hover:text-white disabled:opacity-50"
+            title={t.reviseCreative}
           >
-            <Dices className="h-3.5 w-3.5" />
+            <Dices className={`h-3.5 w-3.5 ${reviseBusy ? 'animate-spin text-th-teal' : ''}`} />
           </button>
 
           <button
-            onClick={() => {
-              const p = studio.prompt.trim();
-              if (!p.toLowerCase().includes('masterpiece')) {
-                updateStudio({ prompt: `masterpiece, best quality, ${p}` });
-              }
-            }}
-            className="rounded-lg border border-white/10 bg-[#22242A] p-1.5 text-th-teal hover:bg-[#2B2D36]"
-            title="Enhance quality tags"
+            onClick={() => setReviseOpen(true)}
+            className="flex items-center gap-1 rounded-lg border border-th-teal/40 bg-th-teal/10 px-2 py-1 text-[11px] font-medium text-th-teal hover:bg-th-teal/20"
+            title={t.reviseTitle}
           >
             <Wand2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{t.reviseEnhance}</span>
           </button>
 
           {/* Touch-Friendly Weight Helper (-0.1 / +0.1 on last tag) */}
@@ -474,54 +532,81 @@ export const StudioPage: React.FC = () => {
               <ChevronRight className="h-4 w-4 shrink-0 text-gray-500" />
             </button>
 
-            {/* Stacked LoRAs */}
+            {/* Stacked LoRAs with Enable/Disable Toggle */}
             {studio.loras.length > 0 && (
               <div className="space-y-2">
-                {studio.loras.map((lora) => (
-                  <div
-                    key={lora.id}
-                    className="rounded-xl border border-white/[0.08] bg-[#111214] p-2.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-medium text-gray-100">
-                        {lora.displayName}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="rounded bg-[#1D1E23] px-1.5 py-0.5 font-mono text-[11px] text-th-teal tabular-nums">
-                          {lora.weight.toFixed(2)}
-                        </span>
-                        <button
-                          onClick={() => removeLora(lora.id)}
-                          className="text-gray-500 hover:text-red-400"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <input
-                      type="range"
-                      min={-2}
-                      max={2}
-                      step={0.05}
-                      value={lora.weight}
-                      onChange={(e) => updateLoraWeight(lora.id, parseFloat(e.target.value))}
-                      className="th-slider mt-2 w-full"
-                    />
-                    {lora.triggerWords.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        {lora.triggerWords.slice(0, 4).map((w) => (
+                {studio.loras.map((lora) => {
+                  const isEnabled = lora.enabled !== false;
+                  return (
+                    <div
+                      key={lora.id}
+                      className={`rounded-xl border border-white/[0.08] bg-[#111214] p-2.5 transition ${
+                        isEnabled ? '' : 'opacity-55'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
                           <button
-                            key={w}
-                            onClick={() => injectTriggerWord(w)}
-                            className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-gray-300 hover:bg-th-teal/20 hover:text-th-teal"
+                            type="button"
+                            onClick={() => toggleLoraEnabled(lora.id)}
+                            className={`relative h-5 w-9 shrink-0 rounded-full transition ${
+                              isEnabled ? 'bg-th-teal' : 'bg-white/15'
+                            }`}
+                            title={isEnabled ? t.loraEnabled : t.loraPaused}
+                            aria-label={isEnabled ? t.loraEnabled : t.loraPaused}
                           >
-                            + {w}
+                            <span
+                              className={`absolute top-0.5 h-4 w-4 rounded-full bg-[#111214] shadow transition ${
+                                isEnabled ? 'left-4' : 'left-0.5'
+                              }`}
+                            />
                           </button>
-                        ))}
+                          <span
+                            className={`truncate text-xs font-medium ${
+                              isEnabled ? 'text-gray-100' : 'text-gray-400 line-through'
+                            }`}
+                          >
+                            {lora.displayName}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="rounded bg-[#1D1E23] px-1.5 py-0.5 font-mono text-[11px] text-th-teal tabular-nums">
+                            {lora.weight.toFixed(2)}
+                          </span>
+                          <button
+                            onClick={() => removeLora(lora.id)}
+                            className="text-gray-500 hover:text-red-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
-                    )}
-                  </div>
-                ))}
+                      <input
+                        type="range"
+                        min={-2}
+                        max={2}
+                        step={0.05}
+                        value={lora.weight}
+                        disabled={!isEnabled}
+                        onChange={(e) => updateLoraWeight(lora.id, parseFloat(e.target.value))}
+                        className="th-slider mt-2 w-full disabled:opacity-40"
+                      />
+                      {lora.triggerWords.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {lora.triggerWords.slice(0, 4).map((w) => (
+                            <button
+                              key={w}
+                              onClick={() => injectTriggerWord(w)}
+                              className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-gray-300 hover:bg-th-teal/20 hover:text-th-teal"
+                            >
+                              + {w}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -669,9 +754,39 @@ export const StudioPage: React.FC = () => {
               <div>
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-gray-400">{t.denoising}</span>
-                  <span className="rounded bg-[#111214] px-2 py-0.5 font-mono text-white tabular-nums">
-                    {studio.denoisingStrength.toFixed(2)}
-                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateStudio({
+                          denoisingStrength: Math.max(
+                            0.05,
+                            Math.round((studio.denoisingStrength - 0.05) * 100) / 100
+                          ),
+                        })
+                      }
+                      className="flex h-6 w-6 items-center justify-center rounded bg-[#111214] text-gray-300 hover:bg-white/10"
+                    >
+                      <Minus className="h-3 w-3" />
+                    </button>
+                    <span className="w-10 rounded bg-[#111214] py-0.5 text-center font-mono text-white tabular-nums">
+                      {studio.denoisingStrength.toFixed(2)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateStudio({
+                          denoisingStrength: Math.min(
+                            1,
+                            Math.round((studio.denoisingStrength + 0.05) * 100) / 100
+                          ),
+                        })
+                      }
+                      className="flex h-6 w-6 items-center justify-center rounded bg-[#111214] text-gray-300 hover:bg-white/10"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  </div>
                 </div>
                 <input
                   type="range"
@@ -723,22 +838,48 @@ export const StudioPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Width & Height Paired Sliders */}
+            {/* Width & Height Paired Sliders with Touch Steppers */}
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-gray-400">{t.width}</span>
-                  <input
-                    type="number"
-                    step={64}
-                    min={256}
-                    max={2048}
-                    value={studio.width}
-                    onChange={(e) =>
-                      updateStudio({ width: Number(e.target.value), aspectPreset: 'custom' })
-                    }
-                    className="w-16 rounded-md bg-[#111214] px-2 py-0.5 text-right font-mono text-[11px] text-white outline-none tabular-nums"
-                  />
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateStudio({
+                          width: Math.max(256, studio.width - 64),
+                          aspectPreset: 'custom',
+                        })
+                      }
+                      className="flex h-5 w-5 items-center justify-center rounded bg-[#111214] text-gray-300 hover:bg-white/10"
+                    >
+                      <Minus className="h-2.5 w-2.5" />
+                    </button>
+                    <input
+                      type="number"
+                      step={64}
+                      min={256}
+                      max={2048}
+                      value={studio.width}
+                      onChange={(e) =>
+                        updateStudio({ width: Number(e.target.value), aspectPreset: 'custom' })
+                      }
+                      className="w-12 rounded-md bg-[#111214] px-1 py-0.5 text-center font-mono text-[11px] text-white outline-none tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateStudio({
+                          width: Math.min(2048, studio.width + 64),
+                          aspectPreset: 'custom',
+                        })
+                      }
+                      className="flex h-5 w-5 items-center justify-center rounded bg-[#111214] text-gray-300 hover:bg-white/10"
+                    >
+                      <Plus className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
                 </div>
                 <input
                   type="range"
@@ -756,17 +897,43 @@ export const StudioPage: React.FC = () => {
               <div>
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-gray-400">{t.height}</span>
-                  <input
-                    type="number"
-                    step={64}
-                    min={256}
-                    max={2048}
-                    value={studio.height}
-                    onChange={(e) =>
-                      updateStudio({ height: Number(e.target.value), aspectPreset: 'custom' })
-                    }
-                    className="w-16 rounded-md bg-[#111214] px-2 py-0.5 text-right font-mono text-[11px] text-white outline-none tabular-nums"
-                  />
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateStudio({
+                          height: Math.max(256, studio.height - 64),
+                          aspectPreset: 'custom',
+                        })
+                      }
+                      className="flex h-5 w-5 items-center justify-center rounded bg-[#111214] text-gray-300 hover:bg-white/10"
+                    >
+                      <Minus className="h-2.5 w-2.5" />
+                    </button>
+                    <input
+                      type="number"
+                      step={64}
+                      min={256}
+                      max={2048}
+                      value={studio.height}
+                      onChange={(e) =>
+                        updateStudio({ height: Number(e.target.value), aspectPreset: 'custom' })
+                      }
+                      className="w-12 rounded-md bg-[#111214] px-1 py-0.5 text-center font-mono text-[11px] text-white outline-none tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateStudio({
+                          height: Math.min(2048, studio.height + 64),
+                          aspectPreset: 'custom',
+                        })
+                      }
+                      className="flex h-5 w-5 items-center justify-center rounded bg-[#111214] text-gray-300 hover:bg-white/10"
+                    >
+                      <Plus className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
                 </div>
                 <input
                   type="range"
@@ -815,14 +982,30 @@ export const StudioPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Steps & CFG Paired Sliders */}
+            {/* Steps & CFG Paired Sliders with Touch Steppers */}
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-gray-400">{t.steps}</span>
-                  <span className="rounded bg-[#111214] px-2 py-0.5 font-mono text-white tabular-nums">
-                    {studio.steps}
-                  </span>
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => updateStudio({ steps: Math.max(4, studio.steps - 1) })}
+                      className="flex h-5 w-5 items-center justify-center rounded bg-[#111214] text-gray-300 hover:bg-white/10"
+                    >
+                      <Minus className="h-2.5 w-2.5" />
+                    </button>
+                    <span className="w-7 rounded bg-[#111214] py-0.5 text-center font-mono text-white tabular-nums">
+                      {studio.steps}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => updateStudio({ steps: Math.min(60, studio.steps + 1) })}
+                      className="flex h-5 w-5 items-center justify-center rounded bg-[#111214] text-gray-300 hover:bg-white/10"
+                    >
+                      <Plus className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
                 </div>
                 <input
                   type="range"
@@ -838,9 +1021,33 @@ export const StudioPage: React.FC = () => {
               <div>
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-gray-400">{t.cfgScale}</span>
-                  <span className="rounded bg-[#111214] px-2 py-0.5 font-mono text-white tabular-nums">
-                    {studio.cfgScale.toFixed(1)}
-                  </span>
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateStudio({
+                          cfgScale: Math.max(1, Math.round((studio.cfgScale - 0.5) * 10) / 10),
+                        })
+                      }
+                      className="flex h-5 w-5 items-center justify-center rounded bg-[#111214] text-gray-300 hover:bg-white/10"
+                    >
+                      <Minus className="h-2.5 w-2.5" />
+                    </button>
+                    <span className="w-8 rounded bg-[#111214] py-0.5 text-center font-mono text-white tabular-nums">
+                      {studio.cfgScale.toFixed(1)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateStudio({
+                          cfgScale: Math.min(15, Math.round((studio.cfgScale + 0.5) * 10) / 10),
+                        })
+                      }
+                      className="flex h-5 w-5 items-center justify-center rounded bg-[#111214] text-gray-300 hover:bg-white/10"
+                    >
+                      <Plus className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
                 </div>
                 <input
                   type="range"
@@ -1189,8 +1396,8 @@ export const StudioPage: React.FC = () => {
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[#111214]">
-      {/* MOBILE STUDIO TOP BAR (X Close + Workspace / Tasks sub-tabs) */}
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#141518] px-3 md:hidden">
+      {/* MOBILE STUDIO TOP BAR (X Close + Workspace / Tasks sub-tabs + Presets/Paste/Reset parity!) */}
+      <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#141518] px-2.5 md:hidden">
         <button
           onClick={() => setPage('home')}
           className="rounded-lg p-1.5 text-gray-300 hover:bg-white/10"
@@ -1199,7 +1406,7 @@ export const StudioPage: React.FC = () => {
           <X className="h-5 w-5" />
         </button>
 
-        <div className="flex items-center gap-6">
+        <div className="flex items-center gap-5">
           <button
             onClick={() => setMobileStudioTab('workspace')}
             className={`relative py-3 text-sm font-semibold ${
@@ -1229,13 +1436,29 @@ export const StudioPage: React.FC = () => {
           </button>
         </div>
 
-        <button
-          onClick={() => setPasteModalOpen(true)}
-          className="rounded-lg p-1.5 text-gray-400 hover:bg-white/10 hover:text-white"
-          title={t.pasteData}
-        >
-          <ClipboardPaste className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-0.5">
+          <button
+            onClick={() => setPresetsModalOpen(true)}
+            className="rounded-lg p-1.5 text-gray-400 hover:bg-white/10 hover:text-white"
+            title={t.presets}
+          >
+            <Bookmark className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => setPasteModalOpen(true)}
+            className="rounded-lg p-1.5 text-gray-400 hover:bg-white/10 hover:text-white"
+            title={t.pasteData}
+          >
+            <ClipboardPaste className="h-4 w-4" />
+          </button>
+          <button
+            onClick={resetStudio}
+            className="rounded-lg p-1.5 text-gray-400 hover:bg-white/10 hover:text-white"
+            title={t.reset}
+          >
+            <RotateCcw className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* DESKTOP SPLIT-PANE + MOBILE TABBED BODY */}
@@ -1444,6 +1667,132 @@ export const StudioPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Full-Screen Prompt Editor Modal with Interactive Tag Chips */}
+      {expandedPromptTarget && (() => {
+        const isPos = expandedPromptTarget === 'positive';
+        const val = isPos ? studio.prompt : studio.negativePrompt;
+        const setVal = (next: string) =>
+          updateStudio(isPos ? { prompt: next } : { negativePrompt: next });
+        const chips = val
+          .split(',')
+          .map((c) => c.trim())
+          .filter(Boolean);
+
+        return (
+          <div className="fixed inset-0 z-50 flex flex-col bg-[#111214] p-4 sm:p-6">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2">
+                <h3 className="text-base font-bold text-white">
+                  {t.promptEditorTitle} · {isPos ? 'Positive' : t.negativePrompt}
+                </h3>
+                <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] text-gray-300 tabular-nums">
+                  {chips.length} tags
+                </span>
+              </div>
+              <button
+                onClick={() => setExpandedPromptTarget(null)}
+                className="rounded-full bg-th-gradient px-4 py-1.5 text-xs font-semibold text-white"
+              >
+                {t.done}
+              </button>
+            </div>
+
+            <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+              <textarea
+                autoFocus
+                rows={7}
+                value={val}
+                onChange={(e) => setVal(e.target.value)}
+                placeholder={isPos ? t.promptPlaceholder : t.negativePlaceholder}
+                className="w-full rounded-2xl border border-white/10 bg-[#18191D] p-3.5 text-sm leading-relaxed text-white placeholder-gray-500 outline-none focus:border-th-accent/60"
+              />
+
+              <PromptTagAutocomplete value={val} onSelectTag={setVal} />
+
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-xs font-mono">
+                  <button
+                    type="button"
+                    onClick={() => setVal(adjustLastTagWeight(val, -0.1))}
+                    className="rounded-lg border border-white/10 bg-[#1D1E23] px-3 py-1.5 text-gray-200 hover:bg-[#262830]"
+                  >
+                    -0.1
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVal(adjustLastTagWeight(val, 0.1))}
+                    className="rounded-lg border border-white/10 bg-[#1D1E23] px-3 py-1.5 text-th-teal hover:bg-[#262830]"
+                  >
+                    +0.1
+                  </button>
+                  {isPos && (
+                    <button
+                      type="button"
+                      onClick={() => setReviseOpen(true)}
+                      className="flex items-center gap-1 rounded-lg border border-th-teal/40 bg-th-teal/10 px-3 py-1.5 font-sans font-medium text-th-teal hover:bg-th-teal/20"
+                    >
+                      <Wand2 className="h-3.5 w-3.5" /> {t.reviseTitle}
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setVal('')}
+                  className="rounded-lg border border-white/10 bg-[#1D1E23] px-3 py-1.5 text-xs text-gray-400 hover:text-red-300"
+                >
+                  {t.clear}
+                </button>
+              </div>
+
+              {chips.length > 0 && (
+                <div className="rounded-2xl border border-white/[0.08] bg-[#18191D] p-3">
+                  <div className="mb-2 text-[11px] font-medium text-gray-400">
+                    {lang === 'zh-TW' ? '點擊 × 快速移除單一標籤' : 'Tap × to remove a tag'}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {chips.map((chip, idx) => (
+                      <span
+                        key={`${chip}-${idx}`}
+                        className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#111214] px-2.5 py-1 text-xs text-gray-200"
+                      >
+                        <span>{chip}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextChips = chips.filter((_, i) => i !== idx);
+                            setVal(nextChips.join(', '));
+                          }}
+                          className="text-gray-500 hover:text-red-400"
+                          aria-label={`Remove ${chip}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Dynamic Local LLM Prompt Revise Machine Modal */}
+      <PromptReviseModal
+        open={reviseOpen}
+        prompt={studio.prompt}
+        negativePrompt={studio.negativePrompt}
+        baseModel={activeCheckpoint?.baseModel}
+        loraTriggerWords={activeLoraTriggers}
+        onApply={(nextPrompt, nextNeg) =>
+          updateStudio({
+            prompt: nextPrompt,
+            ...(nextNeg !== undefined ? { negativePrompt: nextNeg } : {}),
+          })
+        }
+        onClose={() => setReviseOpen(false)}
+      />
     </div>
   );
 };

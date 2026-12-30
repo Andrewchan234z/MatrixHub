@@ -313,6 +313,32 @@ export class GalleryScanner {
     return this.favorites.has(id);
   }
 
+  setFavorite(id: string, value: boolean): boolean {
+    if (value) {
+      this.favorites.add(id);
+    } else {
+      this.favorites.delete(id);
+    }
+    writeJsonState(GALLERY_FAVORITES_FILE, Array.from(this.favorites));
+    return this.favorites.has(id);
+  }
+
+  batchSetFavorite(ids: string[], value: boolean): number {
+    let changed = 0;
+    for (const id of ids) {
+      if (value) {
+        if (!this.favorites.has(id)) {
+          this.favorites.add(id);
+          changed++;
+        }
+      } else if (this.favorites.delete(id)) {
+        changed++;
+      }
+    }
+    writeJsonState(GALLERY_FAVORITES_FILE, Array.from(this.favorites));
+    return changed;
+  }
+
   deleteItem(id: string): boolean {
     const filePath = this.filePaths.get(id);
     if (!filePath) return false;
@@ -321,11 +347,39 @@ export class GalleryScanner {
         fs.unlinkSync(filePath);
       }
       this.filePaths.delete(id);
+      this.favorites.delete(id);
       this.items = this.items.filter((i) => i.id !== id);
       return true;
     } catch {
       return false;
     }
+  }
+
+  batchDelete(ids: string[]): number {
+    let deleted = 0;
+    let favChanged = false;
+    for (const id of ids) {
+      const filePath = this.filePaths.get(id);
+      if (!filePath) continue;
+      try {
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
+        this.filePaths.delete(id);
+        if (this.favorites.delete(id)) favChanged = true;
+        deleted++;
+      } catch {
+        // skip unreadable/locked files
+      }
+    }
+    if (deleted > 0) {
+      const deletedSet = new Set(ids);
+      this.items = this.items.filter((i) => !deletedSet.has(i.id));
+    }
+    if (favChanged) {
+      writeJsonState(GALLERY_FAVORITES_FILE, Array.from(this.favorites));
+    }
+    return deleted;
   }
 
   count(): number {

@@ -43,6 +43,7 @@ export interface LoraSelection {
   relativePath: string;
   weight: number;
   clipWeight?: number;
+  enabled?: boolean;
   triggerWords: string[];
   previewUrl?: string | null;
   baseModel?: string;
@@ -257,6 +258,241 @@ export interface SystemStatus {
   publicBaseUrl?: string;
 }
 
+export interface CivitaiModelVersion {
+  id: number;
+  name: string;
+  baseModel: string;
+  trainedWords: string[];
+  downloadUrl: string;
+  fileName: string;
+  sizeKb: number;
+  sha256?: string;
+  previewUrl: string | null;
+}
+
+export interface CivitaiModelResult {
+  id: number;
+  name: string;
+  type: string;
+  description: string;
+  nsfw: boolean;
+  tags: string[];
+  creator: string;
+  stats: {
+    downloadCount: number;
+    thumbsUpCount: number;
+  };
+  versions: CivitaiModelVersion[];
+}
+
+export interface ModelDownloadTask {
+  id: string;
+  modelId: number;
+  versionId: number;
+  source?: 'civitai' | 'civarchive' | 'huggingface' | 'openmodeldb' | 'direct';
+  sourceKey?: string;
+  targetFolder?: DownloadTargetFolder;
+  modelName: string;
+  versionName: string;
+  category: ModelCategory;
+  baseModel: string;
+  fileName: string;
+  targetPath: string;
+  status: 'downloading' | 'completed' | 'failed' | 'cancelled';
+  downloadedBytes: number;
+  totalBytes: number;
+  progress: number; // 0..1
+  error?: string;
+}
+
+export type DownloadTargetFolder =
+  | 'StableDiffusion'
+  | 'DiffusionModels'
+  | 'Lora'
+  | 'VAE'
+  | 'TextEncoders'
+  | 'ControlNet'
+  | 'Embeddings'
+  | 'ESRGAN';
+
+export type CivArchivePlatform =
+  | 'all'
+  | 'civitai'
+  | 'tensorart'
+  | 'seaart'
+  | 'civision'
+  | 'pixai'
+  | 'tungsten'
+  | 'yodayo'
+  | 'moescape'
+  | 'shakker'
+  | 'huggingface'
+  | 'modelscope'
+  | 'modelscope_cn';
+
+export interface CivArchiveSearchItem {
+  id: string;
+  name: string;
+  type: string;
+  kind: string;
+  isNsfw: boolean;
+  downloadCount: number;
+  url: string;
+  baseModel?: string;
+  imageUrl?: string | null;
+  isDeleted: boolean;
+  createdAt?: string | null;
+  username?: string;
+  platform?: string;
+  tags: string[];
+}
+
+export interface CivArchiveSearchResponse {
+  results: CivArchiveSearchItem[];
+  totalHits: number;
+  page: number;
+  filterOptions: {
+    baseModels: string[];
+    modelTypes: string[];
+  };
+}
+
+export interface CivArchiveMirror {
+  filename?: string;
+  url: string;
+  source: string;
+  shortLabel?: string;
+  isDeleted: boolean;
+  isGated: boolean;
+  isPaid: boolean;
+}
+
+export interface CivArchiveModelFile {
+  name: string;
+  sizeKb: number;
+  downloadUrl?: string;
+  sha256?: string;
+  isPrimary: boolean;
+  mirrors: CivArchiveMirror[];
+}
+
+export interface CivArchiveModelDetails {
+  id: string;
+  name: string;
+  type: string;
+  description: string;
+  username?: string;
+  platform?: string;
+  platformName?: string;
+  isNsfw: boolean;
+  downloadCount: number;
+  tags: string[];
+  versions: Array<{ id: string; name: string; href: string }>;
+  version?: {
+    id: string;
+    name: string;
+    baseModel: string;
+    trainedWords: string[];
+    description?: string;
+    files: CivArchiveModelFile[];
+    images: Array<{ url: string }>;
+  };
+  sourceUrl: string;
+}
+
+export interface HuggingFaceRepoItem {
+  id: string;
+  author: string;
+  name: string;
+  downloads: number;
+  likes: number;
+  lastModified?: string;
+  pipelineTag?: string;
+  tags: string[];
+  gated: boolean;
+}
+
+export interface HuggingFaceRepoFile {
+  path: string;
+  fileName: string;
+  sizeBytes: number;
+  downloadUrl: string;
+  suggestedFolder: DownloadTargetFolder;
+}
+
+export interface OpenModelDbDownloadLink {
+  fileName: string;
+  url: string;
+  sizeBytes: number;
+  sha256?: string;
+  type?: string;
+}
+
+export interface OpenModelDbItem {
+  id: string;
+  name: string;
+  author: string;
+  architecture: string;
+  scale: number;
+  license?: string;
+  description?: string;
+  tags: string[];
+  date?: string;
+  thumbnailUrl: string | null;
+  downloads: OpenModelDbDownloadLink[];
+}
+
+export interface GenericDownloadRequest {
+  source: 'civitai' | 'civarchive' | 'huggingface' | 'openmodeldb' | 'direct';
+  modelName: string;
+  versionName?: string;
+  fileName?: string;
+  downloadUrl: string;
+  targetFolder: DownloadTargetFolder;
+  baseModel?: string;
+  modelType?: string;
+  trainedWords?: string[];
+  tags?: string[];
+  description?: string;
+  creator?: string;
+  sha256?: string;
+  previewUrl?: string | null;
+  sourceUrl?: string;
+  sizeBytes?: number;
+  externalModelId?: string | number;
+  externalVersionId?: string | number;
+}
+
+export type PromptReviseMode = 'enhance' | 'translate' | 'refine' | 'creative';
+
+export interface LlmStatus {
+  available: boolean;
+  provider: 'ollama' | 'lmstudio' | 'builtin';
+  endpoint?: string;
+  models: string[];
+  activeModel?: string;
+  error?: string;
+}
+
+export interface PromptReviseRequest {
+  prompt: string;
+  negativePrompt?: string;
+  mode: PromptReviseMode;
+  instruction?: string;
+  baseModel?: string;
+  loraTriggerWords?: string[];
+  modelOverride?: string;
+  lang?: 'en' | 'zh-TW';
+}
+
+export interface PromptReviseResult {
+  prompt: string;
+  negativePrompt?: string;
+  engine: 'ollama' | 'lmstudio' | 'builtin';
+  modelUsed: string;
+  notes?: string;
+}
+
 export interface AppConfig {
   port: number;
   host: string;
@@ -272,6 +508,18 @@ export interface AppConfig {
   };
   remote: {
     publicBaseUrl: string;
+  };
+  civitai?: {
+    apiKey: string;
+  };
+  huggingface?: {
+    token: string;
+  };
+  llm?: {
+    provider: 'auto' | 'ollama' | 'lmstudio' | 'builtin';
+    ollamaUrl: string;
+    lmStudioUrl: string;
+    model: string;
   };
   defaultLanguage: 'en' | 'zh-TW';
 }
@@ -293,6 +541,7 @@ export type ServerWsEvent =
   | { type: 'job:cancelled'; job: GenerationJob }
   | { type: 'models:updated'; counts: Record<ModelCategory, number> }
   | { type: 'gallery:updated'; count: number }
+  | { type: 'download:updated'; download: ModelDownloadTask }
   | { type: 'system:status'; status: SystemStatus };
 
 export const DEFAULT_STUDIO_PARAMS: StudioParams = {

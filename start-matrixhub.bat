@@ -1,5 +1,5 @@
 @echo off
-title MatrixHub v1.0 - Local Stability Matrix Controller
+title MatrixHub v1.2 - Local Stability Matrix Controller
 cd /d "%~dp0"
 
 where node >nul 2>nul
@@ -22,7 +22,7 @@ if not exist "web\dist\index.html" (
 
 echo.
 echo ======================================================
-echo   Starting MatrixHub v1.0...
+echo   Starting MatrixHub v1.2...
 echo   PC Browser: http://127.0.0.1:3188
 echo   Phone:      Scan the QR code below on same Wi-Fi
 echo ======================================================
